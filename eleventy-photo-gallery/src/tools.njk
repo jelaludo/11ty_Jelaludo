@@ -12,9 +12,9 @@ alt: BareBlocks image tools
 cardType: summary
 ---
 
-{% macro dropzone(id, title, description, hint) %}
+{% macro dropzone(id, title, description, hint, height=800) %}
     <button class="drop" id="{{ id }}">
-        <span class="plot" aria-hidden="true"><canvas width="1200" height="800"></canvas></span>
+        <span class="plot" aria-hidden="true"><canvas width="1200" height="{{ height }}"></canvas></span>
         <span class="command">
             <strong>{{ title }}</strong>
             <span>{{ description }}</span>
@@ -34,7 +34,7 @@ cardType: summary
 
         <section id="metadata-tab" aria-label="Metadata">
             <input type="file" id="fileInput" accept="image/*,.heic,.tif,.tiff" multiple hidden>
-            {{ dropzone("uploadZone", "Inspect metadata", "Drop images here to read camera settings, AI prompts and workflows.", "Open multiple files to compare") }}
+            {{ dropzone("uploadZone", "Inspect metadata", "Drop images here to read camera settings, AI prompts and workflows.", "Open multiple files to compare", 1080) }}
             <div class="notice" id="meta-status" role="status"></div>
             <div id="batch" hidden>
                 <div class="actions">
@@ -126,4 +126,4 @@ cardType: summary
 <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 <script src="/js/bareblocks-metadata.js?v=20261214b"></script>
 <script src="/js/bareblocks-merger.js?v=20261214b"></script>
-<script src="/js/bareblocks-console.js?v=2"></script>
+<script src="/js/bareblocks-console.js?v=3"></script>

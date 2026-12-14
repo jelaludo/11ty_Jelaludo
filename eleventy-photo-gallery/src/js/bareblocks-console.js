@@ -1,11 +1,34 @@
-// Both illustrations use a 600 × 400 drawing surface at double resolution.
-function drawCamera(canvas) {
+// Render both illustrations at double resolution.
+const compactCamera = window.matchMedia('(max-width: 980px)');
+
+function drawCamera() {
+    const canvas = document.querySelector('#uploadZone canvas');
+    const compact = compactCamera.matches;
     const ctx = canvas.getContext('2d');
     const ink = '#061014', teal = '#69e2df', dim = '#327b80', bright = '#b0fbef', orange = '#ffab57';
     const tau = Math.PI * 2;
-    ctx.scale(2, 2);
+    ctx.setTransform(2,0,0,2,0,0);
+    ctx.clearRect(0,0,600,540);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
+
+    // Faint columns of sample EXIF bytes behind the camera.
+    const bytes = '4578696600004D4D002A00000008' + '829A000500000001' + '829D000500000001' +
+        '882700030000000100C80000' + '9003000200000014' + '920A000500000001';
+    ctx.font = '10px Consolas, monospace';
+    for (let col=0; col<8; col++) {
+        const x = col < 4 ? 10+col*17 : 524+(col-4)*17;
+        for (let row=0; row<24; row++) {
+            const index = (col*34+row*2) % bytes.length;
+            const phase = (row*7+col*11) % 27;
+            ctx.globalAlpha = Math.sin(Math.PI*row/24) * (.12 + .51*(phase/26)**4);
+            ctx.fillStyle = phase === 26 ? orange : teal;
+            ctx.fillText(bytes.slice(index,index+2), x, 114+row*13);
+        }
+    }
+    ctx.globalAlpha = 1;
+    ctx.save();
+    ctx.translate(0,70);
     ctx.transform(.88, -.14, 0, .96, 307, 199);
 
     function trace(path, color = teal, fill = null, width = 1) {
@@ -122,6 +145,42 @@ function drawCamera(canvas) {
     ring(0,0,24,dim);
     trace('M-45 -48 A66 66 0 0 1 34 -56 M44 49 A66 66 0 0 1 -19 63',bright,null,2);
     trace('M-6 0 H6 M0 -6 V6',orange);
+    ctx.restore();
+
+    function field(x, y, label, tag, value) {
+        ctx.font = (compact ? '20px' : '13px')+' Consolas, monospace';
+        ctx.fillStyle = teal;
+        ctx.fillText(label,x,y);
+        if (!compact) {
+            ctx.fillStyle = '#829fa2';
+            ctx.fillText('0x'+tag,x+ctx.measureText(label).width+10,y);
+        }
+        ctx.font = (compact ? '25px' : '16px')+' Consolas, monospace';
+        ctx.fillStyle = orange;
+        ctx.fillText(value,x,y+(compact ? 25 : 21));
+    }
+
+    function leader(x, y, route) {
+        const line = 'M'+x+' '+y+' '+route;
+        trace(line, ink, null, compact ? 4 : 2.6);
+        trace(line, '#8cbdbe', null, compact ? 1.8 : .9);
+        ring(x,y,compact ? 5 : 4,orange,ink,1.4);
+        ring(x,y,1,orange,orange);
+    }
+
+    leader(144,168,'L100 124 V82 H14');
+    field(14,46,'EXPOSURE','829A','1/500 s');
+    leader(284,123,'V76 L264 56 H185');
+    field(185,21,'CAPTURED','9003','2026:04:27 16:38:12');
+    leader(421,129,'L468 82 H586');
+    field(476,46,'ISO','8827','200');
+    leader(151,326,'L89 388 V429 H14');
+    field(14,452,'GPS LAT','0002','35.6812° N');
+    field(14,502,'GPS LON','0004','139.7671° E');
+    leader(278,334,'V423 L236 465 H203');
+    field(203,487,'FOCAL LENGTH','920A','50 mm');
+    leader(438,335,'L534 431 H586');
+    field(455,456,'APERTURE','829D','f/2.8');
 }
 
 // Three instant prints, each drawn in its own local coordinates.
@@ -242,7 +301,8 @@ function drawPrints(canvas) {
     ctx.restore();
 }
 
-drawCamera(document.querySelector('#uploadZone canvas'));
+compactCamera.addEventListener('change',drawCamera);
+drawCamera();
 drawPrints(document.querySelector('#merger-dropzone canvas'));
 
 function updateFileCount() {
