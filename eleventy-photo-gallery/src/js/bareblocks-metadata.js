@@ -1,1596 +1,662 @@
-// Shared cross-tab state (written here, read by image merger)
-let imageMetadataCache = new Map(); // Maps file.name -> {metadata, file, timestamp}
+const byId = id => document.getElementById(id);
+const present = value => value !== null && value !== undefined && value !== '';
+const formatSize = bytes => bytes < 1024 ? bytes + ' B' : bytes < 1048576
+    ? (bytes / 1024).toFixed(1) + ' KB' : (bytes / 1048576).toFixed(2) + ' MB';
 
-// Global state
-let currentFile = null;
-let currentMetadata = null;
-
-// Tab switching
-function switchTab(tabName) {
-    document.querySelectorAll('.tab-content').forEach(tab => tab.classList.remove('active'));
-    document.querySelectorAll('.tab-button').forEach(btn => btn.classList.remove('active'));
-    
-    document.getElementById(tabName + '-tab').classList.add('active');
-    event.target.classList.add('active');
-    
-    // Reset image merger if switching away
-    if (tabName !== 'collage') {
-        // Keep merger state
-    }
+function showTool() {
+    const collage = location.hash === '#collage';
+    byId('metadata-tab').hidden = collage;
+    byId('collage-tab').hidden = !collage;
+    document.querySelectorAll('.bb-tabs a').forEach(link => {
+        if (link.hash === (collage ? '#collage' : '#metadata')) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+    });
 }
+window.addEventListener('hashchange', showTool);
+showTool();
 
-// File upload handling
-const uploadZone = document.getElementById('uploadZone');
-const fileInput = document.getElementById('fileInput');
-const output = document.getElementById('output');
-const parsingFlowPanel = document.getElementById('parsingFlowPanel');
-let isParsingFlowVisible = false;
-
-uploadZone.addEventListener('click', () => fileInput.click());
-
-uploadZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    uploadZone.classList.add('drag-over');
-});
-
-uploadZone.addEventListener('dragleave', () => {
-    uploadZone.classList.remove('drag-over');
-});
-
-uploadZone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    uploadZone.classList.remove('drag-over');
-    if (e.dataTransfer.files.length > 0) {
-        processFile(e.dataTransfer.files[0]);
-    }
-});
-
-fileInput.addEventListener('change', (e) => {
-    if (e.target.files.length > 0) {
-        processFile(e.target.files[0]);
-    }
-});
-
-function resetParsingFlowView() {
-    isParsingFlowVisible = false;
-    if (parsingFlowPanel) {
-        parsingFlowPanel.classList.remove('active');
-    }
-    const metadataBody = document.getElementById('metadataBody');
-    if (metadataBody) {
-        metadataBody.style.display = 'block';
-    }
-    const toggleBtn = document.getElementById('parsingFlowToggle');
-    if (toggleBtn) {
-        toggleBtn.textContent = '[ Parsing Flow ]';
-    }
-    const backBtn = document.getElementById('parsingFlowBack');
-    if (backBtn) {
-        backBtn.style.display = 'none';
-    }
-}
-
-function toggleParsingFlow() {
-    const metadataBody = document.getElementById('metadataBody');
-    if (!parsingFlowPanel || !metadataBody) {
-        return;
-    }
-    isParsingFlowVisible = !isParsingFlowVisible;
-    if (isParsingFlowVisible) {
-        parsingFlowPanel.classList.add('active');
-        metadataBody.style.display = 'none';
-    } else {
-        parsingFlowPanel.classList.remove('active');
-        metadataBody.style.display = 'block';
-    }
-    const toggleBtn = document.getElementById('parsingFlowToggle');
-    if (toggleBtn) {
-        toggleBtn.textContent = '[ Parsing Flow ]';
-    }
-    const backBtn = document.getElementById('parsingFlowBack');
-    if (backBtn) {
-        backBtn.style.display = isParsingFlowVisible ? 'inline-block' : 'none';
-    }
-}
-
-// Main file processing function
-async function processFile(file) {
-    currentFile = file;
-    output.innerHTML = '<div class="output-line"><span class="prompt">$</span> Analyzing file...</div>';
-    
-    try {
-        // Show image preview inside upload zone
-        const zonePreview = document.getElementById('upload-zone-preview');
-        if (file.type.startsWith('image/')) {
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                zonePreview.src = e.target.result;
-                uploadZone.classList.add('has-preview');
-            };
-            reader.readAsDataURL(file);
-        } else {
-            zonePreview.src = '';
-            uploadZone.classList.remove('has-preview');
-        }
-        
-        // Extract metadata
-        const metadata = await extractMetadata(file);
-        currentMetadata = metadata;
-        
-        // Cache metadata for potential use in Image Merger
-        imageMetadataCache.set(file.name, {
-            metadata: metadata,
-            file: file,
-            timestamp: Date.now()
+function bindDrop(panel, handler) {
+    for (const event of ['dragover', 'dragleave', 'drop']) {
+        panel.addEventListener(event, e => {
+            e.preventDefault();
+            panel.classList.toggle('dragging', event === 'dragover');
+            if (event === 'drop') handler(Array.from(e.dataTransfer.files));
         });
-        
-        // Display results
-        displayMetadata(metadata);
-        
-        // Update chunks visualization
-        if (metadata.chunks) {
-            updateChunksVisualization(metadata.chunks, file);
-        }
-        
-    } catch (error) {
-        output.innerHTML += `<div class="output-line error">Error: ${error.message}</div>`;
-        console.error('Processing error:', error);
     }
 }
 
-// Calculate PNG structure data
-function calculatePngStructure(chunks, totalSize) {
-    if (!chunks || chunks.length === 0) return null;
-    
-    let pixelDataBytes = 0;
-    let nonPixelBytes = 8; // PNG signature
-    
-    // Calculate bytes for each chunk type
+function downloadBlob(blob, name) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+function exportJSON(data, name) {
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}), name + '.json');
+}
+
+function encodeCanvas(canvas, type, quality) {
+    return new Promise((resolve, reject) => {
+        canvas.toBlob(blob => {
+            if (!blob) reject(new Error('Encoding failed. Try a smaller size.'));
+            else if (blob.type !== type) reject(new Error('Format unavailable here. Try PNG.'));
+            else resolve(blob);
+        }, type, quality);
+    });
+}
+
+async function loadPhoto(file) {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    try {
+        img.src = url;
+        await img.decode();
+        if (!img.naturalWidth || !img.naturalHeight) throw new Error('Missing size');
+        return img;
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+function parseJSON(text) {
+    if (!text) return null;
+    try { return JSON.parse(text); }
+    catch { return null; }
+}
+
+function unwrap(text) {
+    if (typeof text !== 'string') return '';
+    const parsed = text.trim().startsWith('"') && parseJSON(text);
+    return typeof parsed === 'string' ? parsed : text;
+}
+
+function parsePngChunks(buffer) {
+    const view = new DataView(buffer);
+    const chunks = [];
+    for (let offset = 8; offset + 12 <= view.byteLength;) {
+        const length = view.getUint32(offset);
+        if (length > view.byteLength - offset - 12) throw new Error('Incomplete PNG chunk');
+        const type = String.fromCharCode(...new Uint8Array(buffer, offset + 4, 4));
+        const data = new Uint8Array(buffer, offset + 8, length);
+        chunks.push({type, length, offset, data});
+        offset += length + 12;
+        if (type === 'IEND') return chunks;
+    }
+    throw new Error('Incomplete PNG');
+}
+
+function readPngText(chunk) {
+    const {data, type} = chunk;
+    const separator = data.indexOf(0);
+    if (separator < 1) throw new Error('Invalid text keyword');
+    const keyword = new TextDecoder().decode(data.subarray(0, separator));
+    let start = separator + 1;
+    let compressed = type === 'zTXt';
+    if (compressed) start++;
+    if (type === 'iTXt') {
+        compressed = data[start] === 1;
+        start += 2;
+        for (let i = 0; i < 2; i++) {
+            start = data.indexOf(0, start) + 1;
+            if (!start) throw new Error('Invalid international text');
+        }
+    }
+    const bytes = compressed ? pako.inflate(data.subarray(start)) : data.subarray(start);
+    let text;
+    try { text = new TextDecoder('utf-8', {fatal: true}).decode(bytes); }
+    catch { text = new TextDecoder('windows-1252').decode(bytes); }
+    return {keyword, text};
+}
+
+function readPng(buffer, result) {
+    const chunks = parsePngChunks(buffer);
+    const view = new DataView(buffer);
+    result.width = view.getUint32(16);
+    result.height = view.getUint32(20);
+    result.depth = view.getUint8(24);
+    result.alpha = [4, 6].includes(view.getUint8(25)) || chunks.some(c => c.type === 'tRNS');
+    result.structure = chunks.map(({type, length, offset}) => ({type, length, offset}));
     for (const chunk of chunks) {
-        const chunkTotalSize = chunk.length + 12; // length (4) + type (4) + data + crc (4)
-        
-        if (chunk.type === 'IDAT') {
-            pixelDataBytes += chunkTotalSize;
-        } else {
-            nonPixelBytes += chunkTotalSize;
+        if (!['tEXt', 'zTXt', 'iTXt'].includes(chunk.type)) continue;
+        try {
+            const {keyword, text} = readPngText(chunk);
+            result.text[keyword] = text;
+        } catch {
+            result.warnings.push('Unreadable ' + chunk.type + ' field at byte ' + chunk.offset);
         }
     }
-    
+}
+
+// Enumerate JPEG headers up to the first compressed scan.
+function readJpeg(buffer, result) {
+    const view = new DataView(buffer);
+    for (let offset = 2; offset + 4 <= view.byteLength;) {
+        const marker = view.getUint16(offset);
+        if (marker === 0xffd9 || marker < 0xff00) break;
+        const length = view.getUint16(offset + 2);
+        if (length < 2 || offset + length + 2 > view.byteLength) break;
+        const type = marker >= 0xffe0 && marker <= 0xffef ? 'APP' + (marker - 0xffe0) : '0x' + marker.toString(16);
+        result.structure.push({type, length, offset});
+        if (marker === 0xffda) break;
+        if (marker >= 0xffc0 && marker <= 0xffcf && ![0xffc4,0xffc8,0xffcc].includes(marker) && length >= 8) {
+            result.depth = view.getUint8(offset + 4);
+            result.height = view.getUint16(offset + 5);
+            result.width = view.getUint16(offset + 7);
+        }
+        offset += length + 2;
+    }
+}
+
+function cameraFields(exif) {
+    const tags = {...exif, ...exif.ifd0, ...exif.exif, ...exif.iptc};
+    const make = tags.Make;
+    const model = tags.Model;
+    const camera = model && make && String(model).toLowerCase().startsWith(String(make).toLowerCase())
+        ? model : [make, model].filter(Boolean).join(' ');
+    const time = tags.ExposureTime;
+    const exposure = time > 0 && time < 0.5 ? '1/' + Math.round(1 / time) : time;
+    const unit = (value, suffix) => present(value) ? value + suffix : null;
     return {
-        format: 'PNG',
-        totalChunks: chunks.length,
-        pixelDataBytes: pixelDataBytes,
-        nonPixelBytes: nonPixelBytes,
-        nonPixelRatio: (nonPixelBytes / totalSize).toFixed(4),
-        chunks: chunks.map(c => ({
-            type: c.type,
-            offset: c.offset,
-            size: c.length,
-            hasData: c.length > 0
-        }))
+        Camera: camera, Lens: tags.LensModel || tags.LensInfo,
+        Captured: tags.DateTimeOriginal || tags.CreateDate || tags.ModifyDate,
+        'UTC offset': tags.OffsetTimeOriginal || tags.OffsetTime,
+        'Focal length': unit(tags.FocalLength, ' mm'),
+        Aperture: tags.FNumber && 'f/' + tags.FNumber, Shutter: unit(exposure, ' s'),
+        ISO: tags.ISO ?? tags.ISOSpeedRatings,
+        'Exposure compensation': unit(tags.ExposureCompensation ?? tags.ExposureBiasValue, ' EV'),
+        'White balance': tags.WhiteBalance, Flash: tags.Flash, Orientation: tags.Orientation,
+        'Color space': ({1:'sRGB',65535:'Uncalibrated'})[tags.ColorSpace] ?? tags.ColorSpace, 'Color profile': exif.icc?.ProfileDescription || exif.icc?.Description,
+        Creator: tags.Artist || tags.Byline || tags.Creator, Copyright: tags.Copyright || tags.CopyrightNotice,
+        Software: tags.Software
     };
 }
 
-// Calculate JPEG structure data
-function calculateJpegStructure(segments, totalSize) {
-    if (!segments || segments.length === 0) return null;
-    
-    let pixelDataBytes = 0;
-    let nonPixelBytes = 0;
-    
-    for (const segment of segments) {
-        if (segment.type === '0xFFDA') { // SOS (Start of Scan) - contains pixel data
-            pixelDataBytes += segment.length || 0;
-        } else {
-            nonPixelBytes += (segment.length || 0) + 2; // marker (2 bytes)
+// ComfyUI can include bare NaN in change markers. Preserve quoted strings verbatim.
+function graphJSON(text) {
+    if (!text) return '';
+    return text.replace(/"(?:[^"\\]|\\.)*"|NaN|-?Infinity/g, token => token[0] === '"' ? token : 'null');
+}
+
+function graphReader(graph) {
+    const node = ref => Array.isArray(ref) ? graph[ref[0]] : null;
+    function value(ref) {
+        const source = node(ref);
+        return source ? source.inputs?.value : ref;
+    }
+    function walk(ref) {
+        const found = new Map();
+        const queue = [ref];
+        for (const link of queue) {
+            const item = node(link);
+            if (!item || found.has(String(link[0]))) continue;
+            found.set(String(link[0]), item);
+            const inputs = item.inputs || {};
+            const selected = inputs['value' + value(inputs.index)];
+            if (item.class_type === 'easy anythingIndexSwitch' && selected) queue.push(selected);
+            else queue.push(...Object.values(inputs).filter(Array.isArray));
+        }
+        return found;
+    }
+    return {walk, value, node};
+}
+
+function inspectAI(text, target) {
+    const keys = Object.fromEntries(Object.entries(text).map(([k,v]) => [k.toLowerCase(), v]));
+    const graphText = graphJSON(keys.prompt);
+    const parsed = parseJSON(graphText.replace(/("(?:noise_)?seed"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"'));
+    const graph = parsed && typeof parsed === 'object' && Object.values(parsed).some(n => n?.class_type && n.inputs) ? parsed : {};
+    const {walk, value, node} = graphReader(graph);
+    const outputs = Object.keys(graph).filter(id => graph[id]?.inputs?.images && /save/i.test(graph[id].class_type));
+    const output = target ?? outputs[0];
+    const saver = graph[output]?.inputs;
+    const active = saver ? walk(saver.images) : new Map(Object.entries(graph));
+    const nodes = [...active.values()].filter(n => n?.inputs && n.class_type);
+    const find = type => nodes.find(n => type.test(n.class_type))?.inputs || {};
+    const sampler = find(/^(KSampler(?!Select)|SamplerCustom)/);
+    const guider = node(sampler.guider)?.inputs || {};
+    const schedule = node(sampler.sigmas) || {};
+    const params = schedule.inputs || {};
+    const latent = node(sampler.latent_image)?.inputs || {};
+    const model = nodes.find(n => n.inputs.unet_name || n.inputs.ckpt_name)?.inputs;
+    const loras = nodes.filter(n => n.inputs.lora_name).map(({inputs: i}) =>
+        [i.lora_name, i.strength_model, i.strength_clip].filter(present).join(' · '));
+    const fields = {
+        Model: model?.unet_name || model?.ckpt_name, 'Weight dtype': model?.weight_dtype,
+        'Text encoder': find(/CLIPLoader/).clip_name, VAE: find(/VAELoader/).vae_name,
+        LoRAs: loras.join('\n'), Sampler: sampler.sampler_name ?? node(sampler.sampler)?.inputs?.sampler_name,
+        Scheduler: sampler.scheduler ?? params.scheduler ?? schedule.class_type,
+        Steps: value(sampler.steps ?? params.steps), CFG: value(sampler.cfg ?? guider.cfg),
+        'Image seed': value(sampler.seed ?? sampler.noise_seed ?? node(sampler.noise)?.inputs?.noise_seed),
+        'Generation size': value(latent.width) && value(latent.height) ? value(latent.width) + ' × ' + value(latent.height) : null,
+        Denoise: value(sampler.denoise), References: nodes.filter(n => n.class_type === 'LoadImage').map(n => n.inputs.image).join('\n')
+    };
+    const positive = walk(sampler.positive ?? guider.positive ?? guider.conditioning);
+    const negative = walk(sampler.negative ?? guider.negative);
+    function encoder(branch) {
+        for (const n of branch.values()) {
+            if (n.class_type === 'ConditioningZeroOut') break;
+            if (/Encode/.test(n.class_type)) return n.inputs?.text ?? n.inputs?.prompt;
         }
     }
-    
-    return {
-        format: 'JPEG',
-        totalSegments: segments.length,
-        pixelDataBytes: pixelDataBytes,
-        nonPixelBytes: nonPixelBytes,
-        nonPixelRatio: (nonPixelBytes / totalSize).toFixed(4),
-        segments: segments.map(s => ({
-            type: s.type,
-            typeName: s.typeName,
-            offset: s.offset,
-            size: s.length,
-            hasData: (s.length || 0) > 0
-        }))
-    };
+    const input = encoder(positive);
+    const literal = value(input);
+    const dynamic = parseJSON(keys.dynamicprompts) || {};
+    const connected = Array.isArray(input) ? dynamic[input[0]] : null;
+    const saved = keys.positive_prompt || '';
+    const explicit = keys.resolved_prompt || unwrap(keys.prompt_resolved) || keys['resolved prompt'];
+    const matches = Array.isArray(input) && JSON.stringify(input) === JSON.stringify(saver?.positive_prompt);
+    const wildcards = {};
+    for (const [id, n] of positive) {
+        if (!/wildcard/i.test(n.class_type)) continue;
+        const label = n._meta?.title || 'Wildcard';
+        const source = n.inputs?.text ?? n.inputs?.prompt;
+        wildcards[label + ' #' + id] = [source, present(n.inputs?.seed) ? 'Seed ' + n.inputs.seed : '', dynamic[id]].filter(present).join('\n');
+    }
+    const template = [...positive.values()].find(n => n.class_type === 'PrimitiveStringMultiline')?.inputs?.value;
+    const wildcardText = [...positive.values()].find(n => /wildcard/i.test(n.class_type))?.inputs?.text;
+    const unresolved = s => /__[^_\n].*?__|\{%|\{\{|\{[^{}]*\|[^{}]*\}/.test(s);
+    let resolved = '', source = '';
+    if (explicit && (outputs.length < 2 || explicit === literal || explicit === connected)) {
+        resolved = explicit;
+        source = 'Saved in PNG';
+    } else if (typeof connected === 'string' && !unresolved(connected)) {
+        resolved = connected;
+        source = 'Recovered from dynamicprompts';
+    } else if (saved && !unresolved(saved) && ((matches && outputs.length < 2) || saved === literal || (!outputs.length && Object.values(dynamic).includes(saved)))) {
+        resolved = saved;
+        source = 'Recovered from positive_prompt';
+    } else if (typeof literal === 'string' && !unresolved(literal)) {
+        resolved = literal;
+        source = 'From encoder input';
+    }
+    const original = template || (typeof literal === 'string' ? literal : '') || wildcardText ||
+        (!Object.keys(graph).length && !parsed?.nodes && keys.prompt) || (outputs.length < 2 && saved) || '';
+    const workflowText = keys.workflow ? graphJSON(keys.workflow) : parsed?.nodes ? graphText : '';
+    const negativeText = value(encoder(negative));
+    return {fields, resolved, source, original, wildcards, outputs, output,
+        negative: (outputs.length < 2 && unwrap(keys.negative_prompt)) || (typeof negativeText === 'string' ? negativeText : ''),
+        parameters: keys.parameters, graph: Object.keys(graph).length ? graph : null,
+        graphText, workflowText, workflow: parseJSON(workflowText)};
 }
 
-// Calculate anomalies
-function calculateAnomalies(metadata) {
-    const anomalies = {
-        fileSize: metadata.fileSize,
-        pixelDataBytes: metadata.structure?.pixelDataBytes || 0,
-        nonPixelBytes: metadata.structure?.nonPixelBytes || 0,
-        nonPixelRatio: metadata.structure?.nonPixelRatio || 0,
-        flags: []
-    };
-    
-    // Check for custom chunks (PNG)
-    if (metadata.chunks) {
-        const standardPngChunks = ['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'tEXt', 'zTXt', 'iTXt', 'bKGD', 'pHYs', 'sBIT', 'sPLT', 'hIST', 'tIME'];
-        const customChunks = metadata.chunks.filter(c => !standardPngChunks.includes(c.type));
-        if (customChunks.length > 0) {
-            anomalies.flags.push('custom_chunks_present');
-        }
-    }
-    
-    // Check for high metadata ratio
-    if (parseFloat(anomalies.nonPixelRatio) > 0.2) {
-        anomalies.flags.push('high_metadata_ratio');
-    }
-    
-    // Check for AI metadata
-    if (metadata.aiMetadata?.hasComfyUI || metadata.aiMetadata?.hasStableDiffusion) {
-        anomalies.flags.push('ai_metadata_present');
-    }
-    
-    return anomalies;
+function compact(key, value) {
+    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return '[' + value.byteLength + ' binary bytes]';
+    return value;
 }
 
-// Metadata extraction (pure JavaScript)
-async function extractMetadata(file) {
-    const result = {
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.type,
-        containerType: getContainerType(file),
-    };
-    
-    // Extract EXIF/IPTC/XMP using exifr
+async function inspect(file) {
+    const result = {file, name: file.name, bytes: file.size, format: file.type.split('/')[1]?.toUpperCase(),
+        text: Object.create(null), structure: [], warnings: [], exif: {}};
+    const buffer = await file.arrayBuffer();
+    const view = new DataView(buffer);
+    if (buffer.byteLength < 8) throw new Error('Incomplete file');
+    if (view.getUint32(0) === 0x89504e47 && view.getUint32(4) === 0x0d0a1a0a) {
+        result.format = 'PNG';
+        readPng(buffer, result);
+    } else if (view.getUint16(0) === 0xffd8) {
+        result.format = 'JPEG';
+        readJpeg(buffer, result);
+    }
     try {
-        const exifData = await exifr.parse(file, {
-            tiff: true,
-            exif: true,
-            gps: true,
-            iptc: true,
-            icc: true,
-            jfif: true,
-            ihdr: true,
-            translateKeys: false,
-            translateValues: false,
-            reviveValues: true,
-            sanitize: false,
-            mergeOutput: false,
-        });
-        
-        if (exifData) {
-            result.exif = exifData;
-        }
-        
-        // GPS coordinates
-        const gps = await exifr.gps(file);
-        if (gps) {
-            result.gps = {
-                latitude: gps.latitude,
-                longitude: gps.longitude,
-                formatted: `${gps.latitude}, ${gps.longitude}`
-            };
-        }
-        
-    } catch (error) {
-        console.warn('EXIF extraction error:', error);
+        const tags = await exifr.parse(buffer, {tiff:true, exif:true, gps:true, iptc:true, icc:true, xmp:true,
+            translateKeys:true, translateValues:true, reviveValues:false, mergeOutput:false});
+        if (tags) result.exif = JSON.parse(JSON.stringify(tags, compact));
+        if (tags?.gps) result.gps = await exifr.gps(buffer);
+    } catch {
+        result.warnings.push('Some camera tags could not be read.');
     }
-    
-    // Parse file structure (PNG chunks, JPEG segments, etc.)
-    const arrayBuffer = await file.arrayBuffer();
-    
-    if (file.name.toLowerCase().endsWith('.png')) {
-        result.chunks = await parsePngChunks(arrayBuffer);
-        result.pngTextChunks = extractPngTextChunks(result.chunks);
-        
-        // Calculate structure data
-        result.structure = calculatePngStructure(result.chunks, file.size);
-    } else if (file.type === 'image/jpeg' || file.name.toLowerCase().endsWith('.jpg')) {
-        result.chunks = await parseJpegSegments(arrayBuffer);
-        
-        // Calculate structure data for JPEG
-        result.structure = calculateJpegStructure(result.chunks, file.size);
+    if (!result.width) {
+        try {
+            const photo = await loadPhoto(file);
+            result.width = photo.naturalWidth;
+            result.height = photo.naturalHeight;
+        } catch {
+            if (!Object.keys(result.exif).length) throw new Error('Unsupported or damaged image');
+            result.warnings.push('Preview unavailable for this format.');
+        }
     }
-    
-    // Detect AI metadata
-    result.aiMetadata = detectAIMetadata(result);
-    
-    // Determine provenance
-    result.provenance = determineProvenance(result);
-    
-    // Calculate anomalies
-    result.anomalies = calculateAnomalies(result);
-    
+    result.camera = cameraFields(result.exif);
+    result.ai = inspectAI(result.text);
     return result;
 }
 
-// PNG chunk parser
-async function parsePngChunks(arrayBuffer) {
-    const view = new DataView(arrayBuffer);
-    const chunks = [];
-    
-    // Check PNG signature
-    if (view.getUint32(0) !== 0x89504E47 || view.getUint32(4) !== 0x0D0A1A0A) {
-        throw new Error('Not a valid PNG file');
-    }
-    
-    let offset = 8; // Skip PNG signature
-    
-    while (offset < arrayBuffer.byteLength - 12) {
-        const length = view.getUint32(offset);
-        offset += 4;
-        
-        const typeBytes = new Uint8Array(arrayBuffer, offset, 4);
-        const chunkType = String.fromCharCode(...typeBytes);
-        offset += 4;
-        
-        const data = new Uint8Array(arrayBuffer, offset, length);
-        offset += length;
-        
-        const crc = view.getUint32(offset);
-        offset += 4;
-        
-        chunks.push({
-            type: chunkType,
-            length: length,
-            data: data,
-            offset: offset - length - 12,
-            crc: crc
-        });
-        
-        if (chunkType === 'IEND') break;
-    }
-    
-    return chunks;
-}
-
-// JPEG segment parser (simplified)
-async function parseJpegSegments(arrayBuffer) {
-    const view = new DataView(arrayBuffer);
-    const segments = [];
-    
-    let offset = 0;
-    
-    // Check JPEG signature
-    if (view.getUint16(0) !== 0xFFD8) {
-        throw new Error('Not a valid JPEG file');
-    }
-    
-    offset = 2;
-    
-    while (offset < arrayBuffer.byteLength - 4) {
-        const marker = view.getUint16(offset);
-        
-        if ((marker & 0xFF00) !== 0xFF00) break;
-        
-        offset += 2;
-        
-        // Markers without length
-        if (marker === 0xFFD8 || marker === 0xFFD9 || (marker >= 0xFFD0 && marker <= 0xFFD7)) {
-            segments.push({
-                type: `0x${marker.toString(16).toUpperCase()}`,
-                length: 0,
-                offset: offset - 2
-            });
-            continue;
-        }
-        
-        const length = view.getUint16(offset);
-        
-        segments.push({
-            type: `0x${marker.toString(16).toUpperCase()}`,
-            typeName: getJpegMarkerName(marker),
-            length: length,
-            offset: offset - 2
-        });
-        
-        offset += length;
-    }
-    
-    return segments;
-}
-
-function getJpegMarkerName(marker) {
-    const names = {
-        0xFFC0: 'SOF0 (Baseline DCT)',
-        0xFFC4: 'DHT (Huffman Table)',
-        0xFFD8: 'SOI (Start of Image)',
-        0xFFD9: 'EOI (End of Image)',
-        0xFFDA: 'SOS (Start of Scan)',
-        0xFFDB: 'DQT (Quantization Table)',
-        0xFFE0: 'APP0 (JFIF)',
-        0xFFE1: 'APP1 (EXIF/XMP)',
-        0xFFE2: 'APP2 (ICC Profile)',
-        0xFFFE: 'COM (Comment)',
+function captionFields(text) {
+    const data = parseJSON(text);
+    if (!data || typeof data !== 'object') return {};
+    const scene = data.compositional_deconstruction;
+    const elements = Array.isArray(scene?.elements) ? scene.elements : [];
+    const edit = data.instruction_caption;
+    const style = data.style_description;
+    const descriptions = list => Array.isArray(list) ? list.map(item => item?.desc ?? item).join('\n') : list;
+    const subject = descriptions(elements.filter(e => e?.type === 'obj'));
+    const pose = subject?.match(/(?:Show the animal |replacing any earlier pose: )([^.\n]+)/i);
+    return {
+        Summary: data.high_level_description, Subject: subject, Pose: data.pose || pose?.[1],
+        Setting: scene?.background, Medium: style?.medium, Style: style?.art_style ?? style?.photo,
+        Aesthetics: style?.aesthetics, Lighting: style?.lighting, Palette: style?.color_palette,
+        Lettering: elements.filter(e => e?.type === 'text').map(e => e.text).join('\n'),
+        Instruction: edit?.high_level_instruction, Changes: descriptions(edit?.content_change_instructions),
+        Preserved: descriptions(edit?.content_that_stay_the_same), 'Style changes': descriptions(edit?.style_change_instructions),
+        'Style preserved': descriptions(edit?.style_that_stay_the_same)
     };
-    return names[marker] || 'Unknown';
 }
 
-// Extract text from PNG text chunks
-function extractPngTextChunks(chunks) {
-    if (!chunks) return null;
-    
-    const textChunks = [];
-    const decoder = new TextDecoder('utf-8');
-    
-    
-    for (const chunk of chunks) {
-        
-        if (chunk.type === 'tEXt' || chunk.type === 'iTXt' || chunk.type === 'zTXt') {
-            try {
-                // Find null terminator (keyword/text separator)
-                let nullIndex = 0;
-                while (nullIndex < chunk.data.length && chunk.data[nullIndex] !== 0) {
-                    nullIndex++;
-                }
-                
-                const keyword = decoder.decode(chunk.data.slice(0, nullIndex));
-                let text = '';
-                
-                if (chunk.type === 'tEXt') {
-                    text = decoder.decode(chunk.data.slice(nullIndex + 1));
-                } else if (chunk.type === 'iTXt') {
-                    // iTXt format: keyword, null, compression flag, compression method, language tag, null, translated keyword, null, text
-                    let offset = nullIndex + 1;
-                    const compressionFlag = chunk.data[offset];
-                    offset += 1; // Skip compression flag
-                    offset += 1; // Skip compression method
-                    
-                    // Skip language tag (find next null)
-                    while (offset < chunk.data.length && chunk.data[offset] !== 0) {
-                        offset++;
-                    }
-                    offset++; // Skip the null
-                    
-                    // Skip translated keyword (find next null)
-                    while (offset < chunk.data.length && chunk.data[offset] !== 0) {
-                        offset++;
-                    }
-                    offset++; // Skip the null
-                    
-                    // Now we have the actual text
-                    const textData = chunk.data.slice(offset);
-                    
-                    // Check if compressed (compressionFlag === 1)
-                    if (compressionFlag === 1 && typeof pako !== 'undefined') {
-                        try {
-                            const decompressed = pako.inflate(textData);
-                            text = decoder.decode(decompressed);
-                        } catch (e) {
-                            console.warn('Failed to decompress iTXt chunk:', e);
-                            text = decoder.decode(textData);
-                        }
-                    } else {
-                        text = decoder.decode(textData);
-                    }
-                } else if (chunk.type === 'zTXt') {
-                    // zTXt: keyword, null, compression method (1 byte), compressed data
-                    const compressionMethod = chunk.data[nullIndex + 1];
-                    const compressedData = chunk.data.slice(nullIndex + 2);
-                    
-                    if (typeof pako !== 'undefined') {
-                        try {
-                            const decompressed = pako.inflate(compressedData);
-                            text = decoder.decode(decompressed);
-                        } catch (e) {
-                            console.warn('Failed to decompress zTXt chunk:', e);
-                            text = decoder.decode(compressedData);
-                        }
-                    } else {
-                        console.warn('pako not loaded, cannot decompress zTXt chunk');
-                        text = decoder.decode(compressedData);
-                    }
-                }
-                
-                textChunks.push({ keyword, text, type: chunk.type });
-                if (keyword.toLowerCase().includes('prompt') || keyword.toLowerCase().includes('workflow')) {
-                }
-            } catch (e) {
-                console.warn('Error parsing text chunk:', e);
-            }
-        }
-    }
-    
-    return textChunks.length > 0 ? textChunks : null;
-}
-
-// AI metadata detection
-function detectAIMetadata(metadata) {
-    const ai = {
-        hasComfyUI: false,
-        hasStableDiffusion: false,
-        model: null,
-        prompt: null,
-        negativePrompt: null,
-        resolvedPrompt: null,
-        workflow: null,
-        wildcards: [],
-        loras: [],
-        sampler: null,
-        steps: null,
-        cfgScale: null,
-        seed: null
+function imageFields(item) {
+    const {width:w, height:h, camera, ai} = item;
+    const gcd = (a,b) => b ? gcd(b, a % b) : a;
+    const divisor = gcd(w,h);
+    const alpha = item.alpha;
+    return {
+        Format: item.format, Dimensions: w && w + ' × ' + h,
+        Ratio: divisor && (w / divisor) + ':' + (h / divisor),
+        Megapixels: w && (w * h / 1e6).toFixed(2), Size: formatSize(item.bytes),
+        'Bit depth': item.depth && item.depth + ' bits/channel',
+        Transparency: alpha == null ? null : alpha ? 'Supported' : 'Opaque',
+        'Camera metadata': camera.Camera || camera.Lens ? 'Present' : null,
+        'AI metadata': ai.graph || ai.workflow || ai.resolved || ai.parameters ? 'Present' : null,
+        GPS: item.gps ? 'Present' : null
     };
-    
-    // Check EXIF software tag
-    if (metadata.exif) {
-        const software = metadata.exif.Software || metadata.exif.software;
-        if (software) {
-            if (typeof software === 'string' && software.toLowerCase().includes('comfy')) {
-                ai.hasComfyUI = true;
-            }
-            if (typeof software === 'string' && software.toLowerCase().includes('stable')) {
-                ai.hasStableDiffusion = true;
-            }
-        }
-        
-        // Check for model in parameters
-        const params = metadata.exif.Parameters || metadata.exif.parameters;
-        if (params && typeof params === 'string') {
-            const modelMatch = params.match(/Model:\s*([^\n,]+)/i);
-            if (modelMatch) {
-                ai.model = modelMatch[1].trim();
-            }
-        }
-    }
-    
-    // Check PNG text chunks for workflow
-    if (metadata.pngTextChunks) {
-        
-        let workflowData = null;
-        let originalPrompt = null;
-        let promptFromNodes = null;
-        
-        // First pass: collect all prompts and workflow data
-        for (const chunk of metadata.pngTextChunks) {
-            const keyLower = chunk.keyword.toLowerCase();
-            
-            
-            // Check for prompt FIRST - could be JSON (workflow nodes) or text
-            if (keyLower === 'prompt') {
-                try {
-                    const promptData = JSON.parse(chunk.text);
-                    if (promptData && typeof promptData === 'object') {
-                        // This is workflow nodes JSON - PRIORITIZE THIS!
-                        workflowData = promptData;
-                        ai.workflow = workflowData;
-                        ai.hasComfyUI = true;
-                    }
-                } catch (e) {
-                    // It's a text prompt - this is likely the original with wildcards
-                    if (!originalPrompt) {
-                        originalPrompt = chunk.text;
-                    }
-                }
-            }
-            
-            // Check for workflow JSON (but don't overwrite if we have prompt data)
-            if (keyLower.includes('workflow') || keyLower === 'workflow') {
-                ai.hasComfyUI = true;
-                try {
-                    const workflowJSON = JSON.parse(chunk.text);
-                    // Only use workflow chunk if we don't have prompt chunk data
-                    if (!workflowData) {
-                        workflowData = workflowJSON;
-                        ai.workflow = workflowData;
-                    } else {
-                    }
-                } catch (e) {
-                }
-            }
-            
-            // Check for resolved prompt
-            if (keyLower.includes('resolved') || keyLower === 'prompt_resolved') {
-                ai.resolvedPrompt = chunk.text;
-            }
-            
-            // Check for negative prompt
-            if (keyLower.includes('negative')) {
-                ai.negativePrompt = chunk.text;
-            }
-        }
-        
-        // Extract data from workflow nodes
-        if (workflowData) {
-            const nodes = workflowData.nodes || workflowData;
-            
-            if (nodes && typeof nodes === 'object') {
-                let nodeCount = 0;
-                for (const [nodeId, node] of Object.entries(nodes)) {
-                    if (!node || typeof node !== 'object') continue;
-                    
-                    if (nodeCount < 2) { // Log first 2 nodes fully
-                    }
-                    nodeCount++;
-                    if (!node || typeof node !== 'object') continue;
-                    
-                    // Extract data from node inputs (regardless of class_type)
-                    if (node.inputs && typeof node.inputs === 'object') {
-                        // Extract model
-                        if (node.inputs.unet_name && !ai.model) ai.model = node.inputs.unet_name;
-                        if (node.inputs.ckpt_name && !ai.model) ai.model = node.inputs.ckpt_name;
-                        
-                        // Extract sampler settings (if this node has them)
-                        if (node.inputs.sampler_name) {
-                            ai.sampler = node.inputs.sampler_name;
-                            ai.steps = node.inputs.steps || ai.steps;
-                            ai.cfgScale = node.inputs.cfg || ai.cfgScale;
-                            ai.seed = node.inputs.seed || ai.seed;
-                        }
-                        
-                        // Extract LoRA
-                        if (node.inputs.lora_name) {
-                            if (!ai.loras.includes(node.inputs.lora_name)) {
-                                ai.loras.push(node.inputs.lora_name);
-                            }
-                        }
-                        
-                        // Extract text from positive/negative inputs
-                        if (typeof node.inputs.text === 'string' && node.inputs.text.length > 5) {
-                            const isNegative = node.inputs.text.toLowerCase().includes('blurry') || 
-                                              node.inputs.text.toLowerCase().includes('ugly') ||
-                                              node.inputs.text.toLowerCase().includes('bad');
-                            
-                            if (isNegative && !ai.negativePrompt) {
-                                ai.negativePrompt = node.inputs.text;
-                            } else if (!isNegative && !promptFromNodes) {
-                                promptFromNodes = node.inputs.text;
-                            }
-                        }
-                    }
-                    
-                    // Also check old method with class_type for compatibility
-                    if (node.class_type) {
-                        if ((node.class_type === 'UNETLoader' || node.class_type === 'CheckpointLoaderSimple') && node.inputs) {
-                            if (node.inputs.unet_name) ai.model = node.inputs.unet_name;
-                            if (node.inputs.ckpt_name) ai.model = node.inputs.ckpt_name;
-                        }
-                        
-                        if (node.class_type === 'KSampler' && node.inputs) {
-                            ai.sampler = node.inputs.sampler_name || ai.sampler;
-                            ai.steps = node.inputs.steps || ai.steps;
-                            ai.cfgScale = node.inputs.cfg || ai.cfgScale;
-                            ai.seed = node.inputs.seed || ai.seed;
-                        }
-                        
-                        if (node.class_type === 'LoraLoader' && node.inputs && node.inputs.lora_name) {
-                            if (!ai.loras.includes(node.inputs.lora_name)) {
-                                ai.loras.push(node.inputs.lora_name);
-                            }
-                        }
-                    }
-                    
-                    // Extract prompts from text encoding nodes (backup if no text chunk)
-                    if (node.class_type === 'CLIPTextEncode' && node.inputs && node.inputs.text) {
-                        const nodeText = node.inputs.text;
-                        if (typeof nodeText === 'string' && nodeText.length > 5) {
-                            // Check if this looks like a negative prompt
-                            const isNegative = nodeText.toLowerCase().includes('blurry') || 
-                                              nodeText.toLowerCase().includes('ugly') ||
-                                              nodeText.toLowerCase().includes('bad quality');
-                            
-                            if (isNegative) {
-                                if (!ai.negativePrompt) ai.negativePrompt = nodeText;
-                            } else {
-                                // This is a positive prompt - save as backup
-                                if (!promptFromNodes) promptFromNodes = nodeText;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        
-        // Prioritize prompts: original text chunk (with wildcards) > prompt from nodes
-        ai.prompt = originalPrompt || promptFromNodes;
-        
-        // Detect wildcards in prompt
-        if (ai.prompt) {
-            const wildcardPattern = /__.*?__/g;
-            const matches = ai.prompt.match(wildcardPattern);
-            if (matches) {
-                ai.wildcards = matches;
-            }
-        }
-    }
-    
-    return ai;
 }
 
-// Determine image provenance
-function determineProvenance(metadata) {
-    const hasCamera = metadata.exif && (
-        metadata.exif.Make || metadata.exif.Model || 
-        metadata.exif.LensModel || metadata.exif.LensMake
-    );
-    
-    const hasAI = metadata.aiMetadata && (
-        metadata.aiMetadata.hasComfyUI || 
-        metadata.aiMetadata.hasStableDiffusion ||
-        metadata.aiMetadata.model
-    );
-    
-    if (hasCamera && !hasAI) return 'camera';
-    if (hasAI && !hasCamera) return 'ai';
-    if (hasCamera && hasAI) return 'mixed';
-    return 'unclear';
+function report(item, share = false) {
+    const {camera, ai} = item;
+    if (share) {
+        const {Format,Dimensions,Ratio,Megapixels,Transparency} = imageFields(item);
+        const safe = {Format,Dimensions,Ratio,Megapixels,Transparency};
+        const fields = {...camera, ...ai.fields};
+        for (const key of ['Aperture','Shutter','ISO','Focal length','Steps','CFG','Denoise']) {
+            const v = fields[key];
+            if (/^(?:f\/|1\/)?\d+(\.\d+)?( mm| s)?$/.test(v)) safe[key] = v;
+        }
+        return safe;
+    }
+    return {name:item.name, ...imageFields(item), ...camera, ...ai.fields, 'Prompt source':ai.source,
+        'Resolved prompt':ai.resolved, 'Original prompt':ai.original, 'Negative prompt':ai.negative,
+        ...ai.wildcards, ...captionFields(ai.resolved), Parameters:ai.parameters, GPS:item.gps?.latitude != null ? [item.gps.latitude,item.gps.longitude].join(', ') : null};
 }
 
-function getContainerType(file) {
-    const ext = file.name.split('.').pop().toLowerCase();
-    const types = {
-        'jpg': 'JPEG', 'jpeg': 'JPEG', 'png': 'PNG',
-        'gif': 'GIF', 'tiff': 'TIFF', 'tif': 'TIFF',
-        'heic': 'HEIC', 'webp': 'WebP'
-    };
-    return types[ext] || 'Unknown';
+function cleanRows(data) {
+    return Object.entries(data).filter(([,v]) => present(v)).map(([k,v]) => [k, typeof v === 'object' ? JSON.stringify(v) : String(v)]);
 }
 
-// Extract wildcards and their resolutions
-function extractWildcards(originalPrompt, resolvedPrompt) {
-    if (!originalPrompt || !resolvedPrompt) return [];
-    
-    const wildcards = [];
-    const wildcardPattern = /__.*?__/g;
-    const matches = [];
-    let match;
-    
-    // Reset regex lastIndex
-    wildcardPattern.lastIndex = 0;
-    
-    // Find all wildcard patterns
-    while ((match = wildcardPattern.exec(originalPrompt)) !== null) {
-        matches.push({
-            pattern: match[0],
-            index: match.index
-        });
-    }
-    
-    if (matches.length === 0) return [];
-    
-    // For each wildcard, find its resolved value
-    for (let i = 0; i < matches.length; i++) {
-        const wildcard = matches[i];
-        const beforeWildcard = originalPrompt.substring(0, wildcard.index);
-        const nextWildcard = matches[i + 1];
-        const afterWildcard = nextWildcard ? 
-            originalPrompt.substring(wildcard.index + wildcard.pattern.length, nextWildcard.index) :
-            originalPrompt.substring(wildcard.index + wildcard.pattern.length);
-        
-        // Find corresponding text in resolved prompt
-        const beforeIndex = resolvedPrompt.indexOf(beforeWildcard);
-        if (beforeIndex > -1) {
-            const searchStart = beforeIndex + beforeWildcard.length;
-            const afterIndex = afterWildcard ? resolvedPrompt.indexOf(afterWildcard, searchStart) : resolvedPrompt.length;
-            
-            if (afterIndex > -1) {
-                const resolvedValue = resolvedPrompt.substring(searchStart, afterIndex).trim();
-                if (resolvedValue && resolvedValue !== wildcard.pattern) {
-                    wildcards.push({
-                        name: wildcard.pattern,
-                        resolved: resolvedValue
-                    });
-                }
-            }
-        }
-    }
-    
-    return wildcards;
+function dom(tag, text, className) {
+    const element = document.createElement(tag);
+    if (present(text)) element.textContent = text;
+    if (className) element.className = className;
+    return element;
 }
 
-// Toggle expandable rows
-function toggleRow(element) {
-    const nestedRow = element.nextElementSibling;
-    const toggle = element.querySelector('.toggle');
-    
-    if (nestedRow && nestedRow.classList.contains('nested')) {
-        if (nestedRow.style.display === 'none') {
-            nestedRow.style.display = 'table-row';
-            toggle.textContent = '-';
-        } else {
-            nestedRow.style.display = 'none';
-            toggle.textContent = '+';
-        }
-    }
+function action(label, click, primary = false) {
+    const btn = dom('button',label,primary ? 'primary' : '');
+    btn.onclick = click;
+    return btn;
 }
 
-// Toggle section collapse/expand (mobile feature)
-function toggleSection(element) {
-    // Only work on mobile (768px and below)
-    if (window.innerWidth > 768) return;
-    
-    const section = element.closest('.metadata-section');
-    const content = section.querySelector('.section-content');
-    const icon = element.querySelector('.section-collapse-icon');
-    
-    if (content) {
-        content.classList.toggle('collapsed');
-        if (icon) {
-            icon.textContent = content.classList.contains('collapsed') ? '▼' : '▲';
-        }
-    }
-}
-
-// Helper to create section wrapper with collapse functionality
-function createSectionHTML(title, content, categoryClass = '', sectionId = '') {
-    const idAttr = sectionId ? ` id="${sectionId}"` : '';
-    const titleClass = categoryClass ? `section-title ${categoryClass}` : 'section-title';
-    
-    let html = `<div class="metadata-section"${idAttr}>`;
-    html += `<div class="${titleClass}" onclick="toggleSection(this)">`;
-    html += `<span>${title}</span>`;
-    html += `<span class="section-collapse-icon">▲</span>`;
-    html += `</div>`;
-    html += `<div class="section-content">${content}</div>`;
-    html += `</div>`;
-    return html;
-}
-
-// Format wildcard name for display (shorten for mobile)
-function formatWildcardName(name) {
-    // Remove common prefixes to save space
-    let formatted = name;
-    
-    // Remove __mklinkwildcards/ prefix if present
-    if (formatted.startsWith('__mklinkwildcards/')) {
-        formatted = formatted.substring('__mklinkwildcards/'.length);
-    }
-    
-    // Remove leading/trailing underscores (common in wildcard naming)
-    formatted = formatted.replace(/^_+|_+$/g, '');
-    
-    // If still very long (>30 chars), truncate with ellipsis
-    if (formatted.length > 30) {
-        formatted = formatted.substring(0, 27) + '...';
-    }
-    
-    return formatted;
-}
-
-// Create metadata table with expandable rows
-function createMetadataTableHTML(metadata, sectionType = '') {
-    const sectionClass = sectionType ? `table-${sectionType}` : '';
-    let html = `<table class="metadata-table ${sectionClass}"><tbody>`;
-    
-    function formatValue(value, key = '') {
-        if (value === null || value === undefined) return 'null';
-        if (typeof value === 'boolean') return value.toString();
-        if (typeof value === 'number') return value.toLocaleString();
-        if (typeof value === 'string') {
-            // Unescape Unicode sequences then escape HTML
-            const unescaped = unescapeUnicode(value);
-            const escaped = escapeHtml(unescaped);
-            
-            // Add copy button for long text (>100 chars) or specific keys
-            const needsCopyButton = unescaped.length > 100 || 
-                key.toLowerCase().includes('prompt') || 
-                key.toLowerCase().includes('text');
-            
-            if (needsCopyButton) {
-                const encoded = btoa(unescape(encodeURIComponent(unescaped)));
-                return `${escaped}<br><span class="copy-text-btn" data-text-encoded="${encoded}" style="cursor:pointer; color:#6FC3DF; font-size:10px;">[ Copy ]</span>`;
-            }
-            
-            return escaped;
-        }
-        if (Array.isArray(value)) {
-            // Check if it's an array of primitives
-            if (value.length === 0) return '[Empty Array]';
-            if (typeof value[0] !== 'object') {
-                return escapeHtml(value.map(v => typeof v === 'string' ? unescapeUnicode(v) : v).join(', '));
-            }
-            return `[Array: ${value.length} items]`;
-        }
-        return escapeHtml(String(value));
-    }
-    
-    function addRows(obj, prefix = '', depth = 0) {
-        if (depth > 3) return; // Limit nesting depth
-        
-        for (const [key, value] of Object.entries(obj)) {
-            const fullKey = prefix ? `${prefix}.${key}` : key;
-            
-            if (Array.isArray(value) && value.length > 0 && typeof value[0] === 'object') {
-                // Array of objects - create expandable row
-                html += `<tr class="expandable" onclick="toggleRow(this)" style="cursor: pointer;">`;
-                html += `<td>${escapeHtml(fullKey)}</td>`;
-                html += `<td>[Array: ${value.length} items] <span class="toggle">+</span></td>`;
-                html += `</tr>`;
-                html += `<tr class="nested" style="display:none;">`;
-                html += `<td colspan="2" style="padding-left:20px; padding-top:0; padding-bottom:0;">`;
-                html += `<table style="width:100%; margin:0; border-collapse:collapse; font-size:12px;">`;
-                
-                // Add array items
-                value.forEach((item, index) => {
-                    if (typeof item === 'object' && item !== null) {
-                        const itemKeys = Object.keys(item);
-                        html += `<tr class="expandable" onclick="toggleRow(this)" style="cursor: pointer;">`;
-                        html += `<td>[${index}]</td>`;
-                        html += `<td>[Object: ${itemKeys.length} properties] <span class="toggle">+</span></td>`;
-                        html += `</tr>`;
-                        html += `<tr class="nested" style="display:none;">`;
-                        html += `<td colspan="2" style="padding-left:15px;">`;
-                        html += `<table style="width:100%; margin:0; border-collapse:collapse; font-size:11px;">`;
-                        
-                        for (const [itemKey, itemValue] of Object.entries(item)) {
-                            html += `<tr><td>${escapeHtml(itemKey)}</td><td>${formatValue(itemValue, itemKey)}</td></tr>`;
-                        }
-                        
-                        html += `</table></td></tr>`;
-                    } else {
-                        html += `<tr><td>[${index}]</td><td>${formatValue(item, `[${index}]`)}</td></tr>`;
-                    }
-                });
-                
-                html += `</table></td></tr>`;
-            } else if (value && typeof value === 'object' && !Array.isArray(value)) {
-                // Nested object - create expandable row
-                const itemCount = Object.keys(value).length;
-                const isExif = key === 'exif' || key.toLowerCase() === 'exif';
-                
-                if (isExif) {
-                    // EXIF expanded by default
-                    html += `<tr class="expandable" onclick="toggleRow(this)" style="cursor: pointer;">`;
-                    html += `<td>${escapeHtml(fullKey)}</td>`;
-                    html += `<td>[Object: ${itemCount} properties] <span class="toggle">-</span></td>`;
-                    html += `</tr>`;
-                    html += `<tr class="nested" style="display:table-row;">`;
-                } else {
-                    // Other objects collapsed by default
-                    html += `<tr class="expandable" onclick="toggleRow(this)" style="cursor: pointer;">`;
-                    html += `<td>${escapeHtml(fullKey)}</td>`;
-                    html += `<td>[Object: ${itemCount} properties] <span class="toggle">+</span></td>`;
-                    html += `</tr>`;
-                    html += `<tr class="nested" style="display:none;">`;
-                }
-                
-                html += `<td colspan="2" style="padding-left:20px; padding-top:0; padding-bottom:0;">`;
-                html += `<table style="width:100%; margin:0; border-collapse:collapse; font-size:12px;">`;
-                
-                // Add nested properties
-                for (const [nestedKey, nestedValue] of Object.entries(value)) {
-                    const displayKey = nestedKey.replace(/^(EXIF|GPS|Image|Interoperability)\s+/i, '');
-                    
-                    if (nestedValue && typeof nestedValue === 'object' && !Array.isArray(nestedValue) && depth < 2) {
-                        // Another level of nesting
-                        const nestedItemCount = Object.keys(nestedValue).length;
-                        html += `<tr class="expandable" onclick="toggleRow(this)" style="cursor: pointer;">`;
-                        html += `<td>${escapeHtml(displayKey)}</td>`;
-                        html += `<td>[Object: ${nestedItemCount} properties] <span class="toggle">+</span></td>`;
-                        html += `</tr>`;
-                        html += `<tr class="nested" style="display:none;">`;
-                        html += `<td colspan="2" style="padding-left:15px;">`;
-                        html += `<table style="width:100%; margin:0; border-collapse:collapse; font-size:11px;">`;
-                        
-                        for (const [deepKey, deepValue] of Object.entries(nestedValue)) {
-                            html += `<tr><td>${escapeHtml(deepKey)}</td><td>${formatValue(deepValue, deepKey)}</td></tr>`;
-                        }
-                        
-                        html += `</table></td></tr>`;
-                    } else {
-                        html += `<tr><td>${escapeHtml(displayKey)}</td><td>${formatValue(nestedValue, displayKey)}</td></tr>`;
-                    }
-                }
-                
-                html += `</table></td></tr>`;
-            } else {
-                // Simple value (including simple arrays)
-                html += `<tr><td>${escapeHtml(fullKey)}</td><td>${formatValue(value, fullKey)}</td></tr>`;
-            }
-        }
-    }
-    
-    addRows(metadata);
-    html += '</tbody></table>';
-    return html;
-}
-
-// Display metadata in terminal
-function displayMetadata(metadata) {
-    resetParsingFlowView();
-    let html = `<div class="output-line success flow-status-line">
-        <span>Metadata extracted successfully</span>
-        <span class="flow-status-actions">
-            <span class="copy-text-btn" id="parsingFlowBack" onclick="toggleParsingFlow()" style="cursor:pointer; color:#6FC3DF; display: none;">[ Back to Metadata ]</span>
-            <span class="copy-text-btn" onclick="exportJSON()" style="cursor:pointer; color:#6FC3DF;">[ Export JSON ]</span>
-            <span class="copy-text-btn" id="parsingFlowToggle" onclick="toggleParsingFlow()" style="cursor:pointer; color:#6FC3DF;">[ Parsing Flow ]</span>
-        </span>
-    </div>`;
-    html += '<div id="metadataBody">';
-    
-    // Summary section (merged Smart Summary + regular Summary)
-    html += '<div class="metadata-section"><div class="section-title category-structure">Summary</div>';
-    html += '<table class="metadata-table"><tbody>';
-    
-    // Always show these core fields first
-    html += `<tr><td>fileName</td><td>${escapeHtml(metadata.fileName)}</td></tr>`;
-    html += `<tr><td>containerType</td><td><span style="color: #FF6AC1; font-weight: bold;">${metadata.containerType}</span></td></tr>`;
-    html += `<tr><td>fileSize (MB)</td><td><span style="color: #FF6AC1; font-weight: bold;">${(metadata.fileSize / 1024 / 1024).toFixed(2)}</span></td></tr>`;
-    
-    // Flatten EXIF data for easier access
-    let allExifData = {};
-    if (metadata.exif) {
-        allExifData = { ...metadata.exif };
-        if (metadata.exif.ifd0) Object.assign(allExifData, metadata.exif.ifd0);
-        if (metadata.exif.exif) Object.assign(allExifData, metadata.exif.exif);
-        if (metadata.exif.gps) Object.assign(allExifData, metadata.exif.gps);
-    }
-    
-    // Dimensions - ALWAYS show
-    let width = allExifData.ImageWidth || allExifData.PixelXDimension || allExifData['Image ImageWidth'] || null;
-    let height = allExifData.ImageLength || allExifData.PixelYDimension || allExifData['Image ImageLength'] || null;
-    
-    if (width && height) {
-        html += `<tr><td>Dimensions</td><td>${width} x ${height}</td></tr>`;
-    }
-    
-    // Date Created - ALWAYS show if available
-    if (metadata.exif) {
-        // Check multiple date fields in order of preference
-        let dateCreated = allExifData.DateTime || 
-                         allExifData.DateTimeOriginal || 
-                         allExifData.CreateDate ||
-                         allExifData['306'] || // IFD0 DateTime tag
-                         null;
-        
-        if (dateCreated) {
-            // Format the date nicely
-            let displayDate = dateCreated;
-            if (dateCreated instanceof Date) {
-                displayDate = dateCreated.toLocaleString();
-            } else if (typeof dateCreated === 'string') {
-                // Try to parse and format common EXIF date formats
-                const dateMatch = dateCreated.match(/^(\d{4}):(\d{2}):(\d{2})\s+(\d{2}):(\d{2}):(\d{2})/);
-                if (dateMatch) {
-                    // Convert EXIF format (YYYY:MM:DD HH:MM:SS) to readable format
-                    const [, year, month, day, hour, minute, second] = dateMatch;
-                    const date = new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}`);
-                    displayDate = date.toLocaleString();
-                }
-            }
-            const displayDateText = String(displayDate);
-            const yearMatch = displayDateText.match(/\b(\d{4})\b/);
-            let safeDateText = escapeHtml(displayDateText);
-            if (yearMatch) {
-                const yearToken = escapeHtml(yearMatch[1]);
-                safeDateText = safeDateText.replace(
-                    yearToken,
-                    `<span class="category-structure">${yearToken}</span>`
-                );
-            }
-            html += `<tr><td>Date Created</td><td>${safeDateText}</td></tr>`;
-        }
-    }
-    
-    // Separator line
-    html += `<tr><td colspan="2" style="border-top: 1px solid #30363d; padding-top: 8px;"></td></tr>`;
-    
-    // Adaptive content based on metadata type
-    
-    // Camera metadata - show if ANY camera data is found (not just if provenance is camera)
-    if (metadata.exif) {
-        
-        // Camera Model (check multiple fields)
-        const cameraModel = allExifData.Model || allExifData['272'] || null;
-        const cameraMake = allExifData.Make || null;
-        
-        if (cameraModel || cameraMake) {
-            const camera = [cameraMake, cameraModel].filter(Boolean).join(' ');
-            html += `<tr><td>Camera</td><td><span style="color: #FFA657; font-weight: bold;">${escapeHtml(camera)}</span></td></tr>`;
-        }
-        
-        // Lens Model (check EXIF tag 42036 and other fields)
-        const lensModel = allExifData.LensModel || 
-                         allExifData['42036'] || 
-                         allExifData.LensInfo ||
-                         null;
-        
-        if (lensModel) {
-            html += `<tr><td>Lens</td><td>${escapeHtml(String(lensModel))}</td></tr>`;
-        }
-        
-        // Only show detailed camera settings if we have camera data
-        if (cameraModel || cameraMake || lensModel) {
-            if (allExifData.FNumber) {
-                html += `<tr><td>Aperture</td><td>f/${allExifData.FNumber}</td></tr>`;
-            }
-            if (allExifData.ExposureTime) {
-                const exposure = allExifData.ExposureTime < 1 ? `1/${Math.round(1/allExifData.ExposureTime)}` : `${allExifData.ExposureTime}`;
-                html += `<tr><td>Shutter Speed</td><td>${exposure}s</td></tr>`;
-            }
-            if (allExifData.ISO || allExifData.ISOSpeedRatings) {
-                const iso = allExifData.ISO || allExifData.ISOSpeedRatings;
-                html += `<tr><td>ISO</td><td>${iso}</td></tr>`;
-            }
-            if (allExifData.FocalLength) {
-                html += `<tr><td>Focal Length</td><td>${allExifData.FocalLength}mm</td></tr>`;
-            }
-        }
-    }
-    
-    // AI metadata
-    if (metadata.aiMetadata && (metadata.aiMetadata.hasComfyUI || metadata.aiMetadata.hasStableDiffusion)) {
-        if (metadata.aiMetadata.model) {
-            html += `<tr><td>AI Model</td><td><span style="color: #7EE787; font-weight: bold;">${escapeHtml(metadata.aiMetadata.model)}</span></td></tr>`;
-        }
-        if (metadata.aiMetadata.resolvedPrompt) {
-            const resolvedShort = unescapeUnicode(metadata.aiMetadata.resolvedPrompt);
-            const preview = resolvedShort.length > 150 ? resolvedShort.substring(0, 150) + '...' : resolvedShort;
-            html += `<tr><td>Generated Image</td><td><span style="color: #7EE787;">${escapeHtml(preview)}</span></td></tr>`;
-        } else if (metadata.aiMetadata.prompt) {
-            const promptShort = unescapeUnicode(metadata.aiMetadata.prompt);
-            const preview = promptShort.length > 150 ? promptShort.substring(0, 150) + '...' : promptShort;
-            html += `<tr><td>Prompt</td><td><span style="color: #7EE787;">${escapeHtml(preview)}</span></td></tr>`;
-        }
-    }
-    
-    // GPS metadata
-    if (metadata.gps && metadata.gps.formatted) {
-        const gpsId = `gps-copy-${Date.now()}`;
-        html += `<tr><td>GPS Coordinates</td><td>`;
-        html += `<span style="color: #6FC3DF; font-weight: bold;">${escapeHtml(metadata.gps.formatted)}</span>`;
-        html += `<span class="copy-icon" onclick="copyGPSCoords('${escapeHtml(metadata.gps.formatted)}', this)" id="${gpsId}" style="margin-left: 10px; cursor: pointer; color: #6FC3DF;" title="Click to copy coordinates">[ Copy ]</span>`;
-        html += `</td></tr>`;
-    }
-    
-    html += '</tbody></table></div>';
-    
-    // Data Recap section
-    html += '<div class="metadata-section"><div class="section-title">Data Recap</div>';
-    html += createDataRecap(metadata);
-    html += '</div>';
-    
-    // ComfyUI Workflow section
-    if (metadata.aiMetadata && metadata.aiMetadata.hasComfyUI) {
-        html += '<div class="metadata-section" id="section-comfyui"><div class="section-title category-ai">ComfyUI Workflow</div>';
-        html += '<table class="metadata-table"><tbody>';
-        
-        // Debug: Log what we have
-        
-        // Use data from metadata.aiMetadata (already extracted)
-        const model = metadata.aiMetadata.model;
-        const sampler = metadata.aiMetadata.sampler;
-        const steps = metadata.aiMetadata.steps;
-        const cfgScale = metadata.aiMetadata.cfgScale;
-        const seed = metadata.aiMetadata.seed;
-        const loras = metadata.aiMetadata.loras || [];
-        
-        // Display all fields directly (no collapsing)
-        if (model) html += `<tr><td>Model</td><td>${escapeHtml(model)}</td></tr>`;
-        if (loras.length > 0) html += `<tr><td>LoRA</td><td>${escapeHtml(loras.join(', '))}</td></tr>`;
-        if (sampler) html += `<tr><td>Sampler</td><td class="category-ai">${escapeHtml(sampler)}</td></tr>`;
-        if (steps) html += `<tr><td>Steps</td><td class="category-ai">${steps}</td></tr>`;
-        if (cfgScale) html += `<tr><td>CFG Scale</td><td>${cfgScale}</td></tr>`;
-        if (seed) html += `<tr><td>Seed</td><td>${seed}</td></tr>`;
-        
-        // Display prompt with copy button - HIGHLIGHTED IN GREEN
-        if (metadata.aiMetadata.prompt) {
-            const promptText = unescapeUnicode(metadata.aiMetadata.prompt);
-            const promptEncoded = btoa(unescape(encodeURIComponent(promptText)));
-            html += `<tr><td>Prompt</td><td><span style="color: #7EE787;">${escapeHtml(promptText)}</span><br><span class="copy-text-btn" data-text-encoded="${promptEncoded}" style="cursor:pointer; color:#6FC3DF; font-size:10px;">[ Copy ]</span></td></tr>`;
-        }
-        
-        // Count wildcards
-        const wildcardCount = metadata.aiMetadata.wildcards ? metadata.aiMetadata.wildcards.length : 0;
-        html += `<tr><td>Wildcards Used</td><td>${wildcardCount}</td></tr>`;
-        
-        const resolvedPrompt = metadata.aiMetadata.resolvedPrompt;
-        html += `<tr><td>Wildcard result</td><td>${resolvedPrompt ? 'resolution saved' : 'resolution not saved'}</td></tr>`;
-        
-        // Display resolved prompt if available - HIGHLIGHTED IN GREEN
-        if (resolvedPrompt) {
-            const resolvedText = unescapeUnicode(resolvedPrompt);
-            const resolvedEncoded = btoa(unescape(encodeURIComponent(resolvedText)));
-            html += `<tr><td>Resolved Prompt</td><td><span style="color: #7EE787;">${escapeHtml(resolvedText)}</span><br><span class="copy-text-btn" data-text-encoded="${resolvedEncoded}" style="cursor:pointer; color:#6FC3DF; font-size:10px;">[ Copy ]</span></td></tr>`;
-            
-            // Extract and display wildcard resolutions
-            if (metadata.aiMetadata.prompt && wildcardCount > 0) {
-                const wildcards = extractWildcards(metadata.aiMetadata.prompt, resolvedPrompt);
-                if (wildcards.length > 0) {
-                    html += `<tr><td colspan="2" style="padding-top: 10px; font-weight: bold; color: #6FC3DF;">Wildcard Resolutions</td></tr>`;
-                    for (const wc of wildcards) {
-                        const wcResolved = unescapeUnicode(wc.resolved);
-                        const shortName = formatWildcardName(wc.name);
-                        html += `<tr><td style="padding-left: 20px;" title="${escapeHtml(wc.name)}">${escapeHtml(shortName)}</td><td>${escapeHtml(wcResolved)}</td></tr>`;
-                    }
-                }
-            }
-        }
-        
-        // Display negative prompt if available
-        if (metadata.aiMetadata.negativePrompt) {
-            const negPromptText = unescapeUnicode(metadata.aiMetadata.negativePrompt);
-            const negPromptEncoded = btoa(unescape(encodeURIComponent(negPromptText)));
-            html += `<tr><td>Negative Prompt</td><td>${escapeHtml(negPromptText)}<br><span class="copy-text-btn" data-text-encoded="${negPromptEncoded}" style="cursor:pointer; color:#6FC3DF; font-size:10px;">[ Copy ]</span></td></tr>`;
-        }
-        
-        // Display nodes count if available
-        if (metadata.aiMetadata.workflow) {
-            const nodes = metadata.aiMetadata.workflow.nodes || metadata.aiMetadata.workflow;
-            const nodeCount = Object.keys(nodes).length;
-            html += `<tr><td>Nodes</td><td>${nodeCount} nodes</td></tr>`;
-        }
-        
-        html += '</tbody></table></div>';
-    }
-    
-    // Encryption and AI section (for non-ComfyUI AI metadata)
-    if (metadata.aiMetadata && !metadata.aiMetadata.hasComfyUI && (metadata.aiMetadata.model || metadata.aiMetadata.prompt)) {
-        html += '<div class="metadata-section" id="section-ai"><div class="section-title category-ai">Encryption and AI</div>';
-        
-        const aiData = {};
-        if (metadata.aiMetadata.model) aiData.Model = metadata.aiMetadata.model;
-        if (metadata.aiMetadata.prompt) aiData.Prompt = metadata.aiMetadata.prompt;
-        if (metadata.aiMetadata.sampler) aiData.Sampler = metadata.aiMetadata.sampler;
-        if (metadata.aiMetadata.steps) aiData.Steps = metadata.aiMetadata.steps;
-        if (metadata.aiMetadata.seed) aiData.Seed = metadata.aiMetadata.seed;
-        
-        html += createMetadataTableHTML(aiData, 'ai');
-        html += '</div>';
-    }
-    
-    // Structure section - MOVED DOWN
-    if (metadata.structure) {
-        html += '<div class="metadata-section" id="section-structure"><div class="section-title category-structure">Structure</div>';
-        html += createMetadataTableHTML(metadata.structure, 'structure');
-        html += '</div>';
-    }
-    
-    // Declared Metadata (EXIF) section - MOVED DOWN
-    if (metadata.exif && Object.keys(metadata.exif).length > 0) {
-        html += '<div class="metadata-section" id="section-metadata"><div class="section-title category-metadata">Declared Metadata</div>';
-        html += createMetadataTableHTML({ exif: metadata.exif }, 'metadata');
-        html += '</div>';
-    }
-    
-    // Anomalies section
-    if (metadata.anomalies) {
-        html += '<div class="metadata-section" id="section-anomalies"><div class="section-title category-anomaly">Anomalies</div>';
-        html += createMetadataTableHTML(metadata.anomalies, 'anomaly');
-        html += '</div>';
-    }
-    
-    // Bottom raw data display
-    html += '<div class="metadata-section" id="section-full-object"><div class="section-title">Full Object Display</div>';
-    html += '<p class="info" style="margin-bottom: 10px;">All extracted data in structured format:</p>';
-    html += createMetadataTableHTML({
-        summary: metadata.fileName ? { fileName: metadata.fileName, fileSize: metadata.fileSize, containerType: metadata.containerType } : null,
-        structure: metadata.structure,
-        metadata: metadata.exif ? { exif: metadata.exif } : null,
-        aiMetadata: metadata.aiMetadata,
-        anomalies: metadata.anomalies,
-        provenance: metadata.provenance
-    }, 'payload');
-    html += '</div>';
-    
-    // File Structure Visualization (Chunks) - at the very bottom
-    html += '<div class="metadata-section" id="section-structure-viz" style="margin-top: 20px;"><div class="section-title category-structure">File Structure Visualization</div>';
-    html += '<div id="chunksVisualizationInline"></div>';
-    html += '</div>';
-    
-    output.innerHTML = html;
-    
-    // Populate chunks visualization if available
-    if (metadata.chunks && currentFile) {
-        updateChunksVisualization(metadata.chunks, currentFile);
-    }
-}
-
-// Create Data Recap section
-function createDataRecap(metadata) {
-    const textChunks = metadata.pngTextChunks || [];
-    const exifKeys = [];
-    const exifValues = {};
-
-    const collectExif = (obj) => {
-        if (!obj || typeof obj !== 'object') return;
-        for (const [key, value] of Object.entries(obj)) {
-            const lowerKey = String(key).toLowerCase();
-            exifKeys.push(lowerKey);
-            if (value && typeof value === 'object' && !Array.isArray(value)) {
-                collectExif(value);
-            } else if (value !== undefined && value !== null && String(value).trim() !== '') {
-                exifValues[lowerKey] = value;
-            }
-        }
-    };
-
-    collectExif(metadata.exif);
-
-    const allExifData = (() => {
-        const combined = {};
-        if (metadata.exif) {
-            Object.assign(combined, metadata.exif);
-            if (metadata.exif.ifd0) Object.assign(combined, metadata.exif.ifd0);
-            if (metadata.exif.exif) Object.assign(combined, metadata.exif.exif);
-            if (metadata.exif.gps) Object.assign(combined, metadata.exif.gps);
-        }
-        return combined;
-    })();
-
-    const cameraModel = allExifData.Model || allExifData['272'] || null;
-    const cameraMake = allExifData.Make || null;
-    const lensModel = allExifData.LensModel || allExifData['42036'] || allExifData.LensInfo || null;
-
-    const hasKey = (...terms) => {
-        return terms.some(term => exifKeys.some(key => key.includes(term)));
-    };
-
-    const hasValueFor = (...terms) => {
-        return terms.some(term => {
-            return Object.entries(exifValues).some(([key, value]) => {
-                return key.includes(term) && String(value).trim() !== '';
-            });
-        });
-    };
-
-    const isJsonText = (text) => {
-        if (!text || typeof text !== 'string') return false;
+function copyButton(label, text) {
+    const button = action(label, async () => {
         try {
-            JSON.parse(text);
-            return true;
-        } catch (e) {
-            return false;
+            await navigator.clipboard.writeText(text);
+            button.textContent = 'Copied';
+        } catch {
+            button.textContent = 'Copy blocked · select text';
         }
+        setTimeout(() => button.textContent = label, 2200);
+    }, true);
+    return button;
+}
+
+function properties(data) {
+    const list = dom('dl');
+    for (const [key,value] of cleanRows(data)) list.append(dom('dt',key),dom('dd',value));
+    return list;
+}
+
+function disclosure(label, content) {
+    const details = dom('details');
+    details.append(dom('summary',label), content);
+    return details;
+}
+
+function comparison() {
+    releasePreview();
+    for (const btn of byId('file-list').children) btn.setAttribute('aria-pressed',false);
+    const reports = records.map(item => Object.fromEntries(cleanRows(report(item))));
+    const table = dom('table');
+    const header = table.insertRow();
+    header.append(dom('th','Field'), ...records.map(item => dom('th', item.name)));
+    const keys = new Set(reports.flatMap(row => Object.keys(row)));
+    for (const key of keys) {
+        if (key === 'name' || key === 'GPS') continue;
+        const values = reports.map(row => row[key] ?? '—');
+        const tr = table.insertRow();
+        if (new Set(values).size > 1) tr.className = 'different';
+        tr.append(dom('th',key), ...values.map(v => dom('td',v)));
+    }
+    const scroller = dom('div',null,'comparison');
+    scroller.tabIndex = 0;
+    scroller.append(table);
+    byId('output').replaceChildren(dom('p','Differences are highlighted. Select an image to inspect it.'),scroller);
+}
+
+function exportBatch(csv) {
+    const data = records.map(item => {
+        const row = Object.fromEntries(cleanRows(report(item)));
+        if (item.gps) row.GPS = 'Present';
+        return row;
+    });
+    if (!csv) return exportJSON(data,'image-metadata');
+    const columns = [...new Set(data.flatMap(row => Object.keys(row)))];
+    const quote = value => {
+        let text = String(value ?? '');
+        if (/^\s*[=+@-]/.test(text)) text = "'" + text;
+        return '"' + text.replaceAll('"','""') + '"';
     };
+    const rows = [columns, ...data.map(row => columns.map(col => row[col]))];
+    const content = rows.map(row => row.map(quote).join(',')).join('\r\n');
+    downloadBlob(new Blob(['\ufeff',content], {type:'text/csv;charset=utf-8'}),'image-metadata.csv');
+}
 
-    const hasJsonTextChunk = textChunks.some(chunk => isJsonText(chunk.text));
-    const hasPromptTextChunk = textChunks.some(chunk => {
-        const keyLower = (chunk.keyword || '').toLowerCase();
-        return keyLower.includes('prompt') && !isJsonText(chunk.text);
-    });
-    const hasWorkflowJson = metadata.aiMetadata?.hasComfyUI || textChunks.some(chunk => {
-        return isJsonText(chunk.text) && /"nodes"|\"workflow\"/i.test(chunk.text);
-    });
-    const hasLoraJson = (metadata.aiMetadata?.loras && metadata.aiMetadata.loras.length > 0) || textChunks.some(chunk => {
-        return isJsonText(chunk.text) && /lora/i.test(chunk.text);
-    });
-    const hasControlNetJson = textChunks.some(chunk => {
-        return isJsonText(chunk.text) && /controlnet|control_net/i.test(chunk.text);
-    });
-    const hasA1111Json = textChunks.some(chunk => {
-        return isJsonText(chunk.text) && /\"prompt\"|\"negative_prompt\"/i.test(chunk.text);
-    });
-    const hasUpscaleJson = textChunks.some(chunk => {
-        return isJsonText(chunk.text) && /upscale|scale/i.test(chunk.text);
-    });
-    const hasSeedHistoryJson = textChunks.some(chunk => {
-        return isJsonText(chunk.text) && /seed|history/i.test(chunk.text);
-    });
-    const hasYamlLike = textChunks.some(chunk => {
-        return /yaml:|training|trained/i.test(chunk.text || '');
-    });
-    const hasCheckpointJson = textChunks.some(chunk => {
-        return isJsonText(chunk.text) && /checkpoint|model_name/i.test(chunk.text);
-    });
+async function cleanCopy(item, button) {
+    button.disabled = true;
+    try {
+        const img = await loadPhoto(item.file);
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        canvas.getContext('2d').drawImage(img,0,0);
+        downloadBlob(await encodeCanvas(canvas,'image/png'), 'clean-image.png');
+    } catch {
+        byId('meta-status').textContent = 'Could not render a clean copy at this size in this browser.';
+    } finally { button.disabled = false; }
+}
 
-    const aiSection = metadata.aiMetadata?.hasComfyUI
-        ? 'section-comfyui'
-        : (metadata.aiMetadata && (metadata.aiMetadata.model || metadata.aiMetadata.prompt) ? 'section-ai' : 'section-full-object');
-
-    const hasJpegAppMarkers = Array.isArray(metadata.chunks) && metadata.chunks.some(segment => {
-        if (!segment || !segment.type) return false;
-        const typeHex = typeof segment.type === 'string' ? segment.type.toLowerCase() : '';
-        if (segment.typeName && segment.typeName.startsWith('APP')) return true;
-        const marker = parseInt(typeHex.replace('0x', ''), 16);
-        return marker >= 0xFFE0 && marker <= 0xFFEF;
-    });
-
-    const hasPngTextChunks = (Array.isArray(metadata.chunks) && metadata.chunks.some(c => ['tEXt', 'zTXt', 'iTXt'].includes(c.type))) || textChunks.length > 0;
-    const hasPngtEXtChunks = Array.isArray(metadata.chunks) && metadata.chunks.some(c => c.type === 'tEXt');
-
-    const checks = [
-        { name: 'Camera data', found: Boolean(cameraMake || cameraModel) || hasValueFor('make', 'model') || hasKey('make', 'model'), section: 'section-metadata' },
-        { name: 'Lens data', found: Boolean(lensModel) || hasValueFor('lensmodel', 'lens info', 'lensinfo', 'lens') || hasKey('lens'), section: 'section-metadata' },
-        { name: 'EXIF', found: metadata.exif && Object.keys(metadata.exif).length > 0, section: 'section-metadata' },
-        { name: 'IPTC', found: metadata.exif?.iptc || hasKey('iptc'), section: 'section-metadata' },
-        { name: 'XMP', found: metadata.exif?.xmp || hasKey('xmp'), section: 'section-metadata' },
-        { name: 'ICC profiles', found: metadata.exif?.icc || hasKey('icc'), section: 'section-metadata' },
-        { name: 'GPS', found: metadata.gps || metadata.exif?.gps || hasKey('gps'), section: 'section-metadata' },
-        { name: 'TIFF tags', found: metadata.exif?.tiff || hasKey('tiff'), section: 'section-metadata' },
-        { name: 'JPEG APP markers', found: hasJpegAppMarkers, section: 'section-structure-viz' },
-        { name: 'PNG text chunks', found: hasPngTextChunks, section: 'section-structure-viz' },
-        { name: 'Photoshop IRB', found: hasKey('photoshop', 'irb'), section: 'section-metadata' },
-        { name: 'MakerNote', found: hasKey('makernote', 'maker note'), section: 'section-metadata' },
-        { name: 'Thumbnail data', found: hasKey('thumbnail'), section: 'section-metadata' },
-        { name: 'IFD (Image File Directory)', found: hasKey('ifd'), section: 'section-metadata' },
-        { name: 'DNG raw metadata', found: hasKey('dng'), section: 'section-metadata' },
-        { name: 'Rights management', found: hasKey('copyright', 'rights'), section: 'section-metadata' },
-        { name: 'Descriptive keywords', found: hasKey('keyword', 'subject'), section: 'section-metadata' },
-        { name: 'Administrative data', found: hasKey('author', 'creator', 'artist'), section: 'section-metadata' },
-        { name: 'TechSpecs (ISO,etc.)', found: hasKey('iso', 'fnumber', 'exposure', 'shutter', 'aperture'), section: 'section-metadata' },
-        { name: 'PGP signature', found: false, section: 'section-full-object' },
-        { name: 'ComfyUI workflow JSON', found: hasWorkflowJson, section: aiSection },
-        { name: 'Prompt text files (.txt)', found: hasPromptTextChunk, section: aiSection },
-        { name: 'LoRA config JSON', found: hasLoraJson, section: aiSection },
-        { name: 'Model training YAML', found: hasYamlLike, section: aiSection },
-        { name: 'Checkpoint info JSON', found: hasCheckpointJson, section: aiSection },
-        { name: 'YAML prompt templates', found: hasYamlLike, section: aiSection },
-        { name: 'ControlNet JSON', found: hasControlNetJson, section: aiSection },
-        { name: 'A1111 .json prompts', found: hasA1111Json, section: aiSection },
-        { name: 'Metadata JSON embeds', found: hasJsonTextChunk, section: aiSection },
-        { name: 'Custom node configs YAML', found: hasYamlLike, section: aiSection },
-        { name: 'BatchGen logs TXT', found: false, section: aiSection },
-        { name: 'Upscale settings JSON', found: hasUpscaleJson, section: aiSection },
-        { name: 'Seed/history JSON', found: hasSeedHistoryJson, section: aiSection },
-        { name: 'AI metadata', found: metadata.aiMetadata?.hasComfyUI || metadata.aiMetadata?.hasStableDiffusion, section: aiSection },
-        { name: 'Wildcards', found: metadata.aiMetadata?.wildcards && metadata.aiMetadata.wildcards.length > 0, section: aiSection },
-        { name: 'Resolved prompt', found: metadata.aiMetadata?.resolvedPrompt, section: aiSection },
-        { name: 'Structure data', found: metadata.structure, section: 'section-structure' },
-        { name: 'Anomalies', found: metadata.anomalies && metadata.anomalies.flags && metadata.anomalies.flags.length > 0, section: 'section-anomalies' }
-    ];
-    
-    let html = '<div class="data-recap">';
-    
-    for (const check of checks) {
-        if (check.found) {
-            if (check.section) {
-                html += `<span class="recap-item">${escapeHtml(check.name)}: <span class="found" onclick="scrollToSection('${check.section}')" title="Click to jump to section">found</span></span> `;
-            } else {
-                html += `<span class="recap-item">${escapeHtml(check.name)}: <span class="found">found</span></span> `;
-            }
-        } else {
-            html += `<span class="recap-item">${escapeHtml(check.name)}: <span class="not-found">not found</span></span> `;
+function technicalDetails(item) {
+    const panel = dom('div');
+    const search = dom('input');
+    search.type = 'search';
+    search.placeholder = 'Search metadata, tags and node IDs';
+    search.setAttribute('aria-label',search.placeholder);
+    const output = dom('pre');
+    const details = disclosure('Technical details', panel);
+    panel.append(search,output);
+    let lines;
+    function refresh() {
+        if (!details.open) return;
+        if (!lines) {
+            const {prompt,workflow,...other} = item.text;
+            const data = {file: imageFields(item), structure:item.structure, tags:item.exif,
+                prompt:item.ai.graph || prompt, workflow:item.ai.workflow || workflow, text:other, warnings:item.warnings};
+            lines = JSON.stringify(data,null,2).split('\n');
         }
+        const query = search.value.toLowerCase();
+        output.textContent = lines.filter(line => line.toLowerCase().includes(query)).join('\n') || 'No matching fields.';
     }
-    
-    html += '</div>';
-    return html;
-}
-
-// Scroll to section with highlight
-function scrollToSection(sectionId) {
-    const section = document.getElementById(sectionId);
-    if (section) {
-        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        section.classList.add('section-highlight');
-        setTimeout(() => {
-            section.classList.remove('section-highlight');
-        }, 2000);
-    }
-}
-
-// Chunks visualization
-function updateChunksVisualization(chunks, file) {
-    if (!chunks || chunks.length === 0) return;
-    
-    // Update inline visualization in metadata tab
-    const container = document.getElementById('chunksVisualizationInline');
-    let html = '';
-    
-    // Heatmap
-    html += '<div class="heatmap-container">';
-    html += '<h3>File Structure Heatmap</h3>';
-    html += '<div class="heatmap">';
-    
-    const colors = {
-        'IHDR': '#FF6AC1', 'IDAT': '#6FC3DF', 'IEND': '#3fb950',
-        'tEXt': '#7EE787', 'iTXt': '#7EE787', 'zTXt': '#7EE787',
-        'gAMA': '#FFA657', 'cHRM': '#FFA657', 'sRGB': '#FFA657',
-        'iCCP': '#F778BA', 'pHYs': '#8b949e',
-    };
-    
-    for (const chunk of chunks) {
-        const color = colors[chunk.type] || '#30363d';
-        const percent = (chunk.length / file.size * 100).toFixed(2);
-        html += `<div class="heatmap-segment" style="width: ${percent}%; background: ${color};" title="${chunk.type}: ${chunk.length} bytes"></div>`;
-    }
-    
-    html += '</div>';
-    
-    // Legend
-    html += '<div class="chunk-legend">';
-    const usedTypes = [...new Set(chunks.map(c => c.type))];
-    for (const type of usedTypes) {
-        const color = colors[type] || '#30363d';
-        html += `<div class="legend-item"><div class="legend-color" style="background: ${color};"></div>${type}</div>`;
-    }
-    html += '</div></div>';
-    
-    // Chunk list (collapsible)
-    html += '<div class="chunk-list">';
-    html += '<h3 class="expandable" onclick="toggleRow(this)" style="cursor: pointer; display: flex; align-items: center; gap: 10px;">';
-    html += '<span class="toggle">+</span> Chunk Details';
-    html += '</h3>';
-    html += '<div class="nested" style="display: none;">';
-    chunks.forEach((chunk, i) => {
-        html += `<div class="chunk-item">`;
-        html += `<strong>${i + 1}.</strong> `;
-        html += `Type: <span class="chunk-type-label">${chunk.type}</span> | `;
-        html += `Length: ${chunk.length.toLocaleString()} bytes | `;
-        html += `Offset: 0x${chunk.offset.toString(16).toUpperCase()}`;
-        html += `</div>`;
-    });
-    html += '</div></div>';
-    
-    container.innerHTML = html;
-}
-
-// Export JSON
-function exportJSON() {
-    if (!currentMetadata) {
-        alert('No metadata to export. Please analyze a file first.');
-        return;
-    }
-    
-    const fileName = currentFile.name.replace(/\.[^/.]+$/, "");
-    const containerType = currentMetadata.containerType.toLowerCase();
-    const exportName = `${fileName}_${containerType}_metadata.json`;
-    
-    const blob = new Blob([JSON.stringify(currentMetadata, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = exportName;
-    a.click();
-    URL.revokeObjectURL(url);
-}
-
-// Copy to clipboard
-function copyToClipboard(text, element) {
-    navigator.clipboard.writeText(text).then(() => {
-        const originalText = element.textContent;
-        element.textContent = '[✓]';
-        element.classList.add('copied');
-        setTimeout(() => {
-            element.textContent = originalText;
-            element.classList.remove('copied');
-        }, 2000);
-    }).catch(err => {
-        console.error('Copy failed:', err);
-    });
-}
-
-// Copy GPS coordinates
-function copyGPSCoords(coords, element) {
-    navigator.clipboard.writeText(coords).then(() => {
-        const originalText = element.textContent;
-        element.textContent = '[ ✓ ]';
-        element.style.color = '#3fb950';
-        setTimeout(() => {
-            element.textContent = originalText;
-            element.style.color = '#6FC3DF';
-        }, 2000);
-    }).catch(err => {
-        console.error('GPS copy failed:', err);
-        alert('Failed to copy coordinates');
-    });
-}
-
-// Copy button event delegation
-document.addEventListener('click', (e) => {
-    if (e.target.classList.contains('copy-text-btn')) {
-        const encoded = e.target.getAttribute('data-text-encoded');
-        if (encoded) {
-            try {
-                const text = decodeURIComponent(escape(atob(encoded)));
-                copyToClipboard(text, e.target);
-            } catch (err) {
-                console.error('Failed to decode text:', err);
-            }
+    details.ontoggle = refresh;
+    search.oninput = refresh;
+    const steps = dom('p','The browser reads file headers and camera tags, decodes PNG text, then follows the saved image connections to find the sampler and text encoder. Unavailable fields are omitted.');
+    panel.append(disclosure('Parsing flow',steps));
+    if (item.structure.length) {
+        const bars = dom('div',null,'structure');
+        for (const {type,length} of item.structure) {
+            const bar = dom('span');
+            bar.style.flexGrow = length;
+            bar.title = type + ' · ' + formatSize(length);
+            bars.append(bar);
         }
+        panel.append(dom('p',item.format==='JPEG'?'JPEG header segments':'PNG chunks'),bars);
     }
-});
-
-// Utility functions
-function escapeHtml(text) {
-    if (typeof text !== 'string') text = String(text);
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
+    return details;
 }
 
-function unescapeUnicode(text) {
-    if (typeof text !== 'string') return text;
-    // Decode Unicode escape sequences like \u00e8
-    return text.replace(/\\u[\dA-F]{4}/gi, match => {
-        return String.fromCharCode(parseInt(match.replace(/\\u/g, ''), 16));
-    });
+let records = [];
+let previewURL;
+let batchId = 0;
+function releasePreview() {
+    if (previewURL) URL.revokeObjectURL(previewURL);
+    previewURL = null;
 }
 
-console.log('$ BareBlocks - Client-side metadata inspector ready');
-console.log('All processing happens in your browser');
-console.log('Files never leave your device');
+function displayMetadata(item) {
+    releasePreview();
+    const {ai,camera} = item;
+    const name = item.name.replace(/\.[^.]+$/, '');
+    const output = byId('output');
+    const top = dom('div',null,'summary');
+    const photo = dom('img');
+    previewURL = URL.createObjectURL(item.file);
+    photo.src = previewURL;
+    photo.alt = '';
+    photo.onerror = () => photo.hidden = true;
+    const headline = dom('div');
+    const fields = imageFields(item);
+    headline.append(dom('h1',item.name),dom('p',[fields.Format,fields.Dimensions,fields.Ratio,
+        fields.Megapixels && fields.Megapixels+' MP',fields.Size].filter(Boolean).join('  ·  ')));
+    top.append(photo,headline);
+    output.replaceChildren(top);
+    for (const [i,button] of [...byId('file-list').children].entries()) button.setAttribute('aria-pressed',records[i] === item);
+    if (item.warnings.length) output.append(dom('p',item.warnings.join(' '),'notice'));
+    const grid = dom('div',null,'report-grid');
+    const main = dom('div',null,'panel');
+    const side = dom('div',null,'panel');
+    output.append(grid);
+    grid.append(main,side);
+    if (ai.outputs.length > 1) {
+        if (item.text.resolved_prompt || item.text.prompt_resolved) {
+            const saved = item.text.resolved_prompt || unwrap(item.text.prompt_resolved);
+            const savedPanel = dom('div');
+            savedPanel.append(copyButton('Copy exact prompt',saved),dom('pre',saved));
+            main.append(disclosure('Saved prompt for this file',savedPanel));
+        }
+        const label = dom('label','Image output');
+        const choice = dom('select');
+        for (const id of ai.outputs) choice.add(new Option('#'+id+' · '+ai.graph[id].class_type,id,false,id===ai.output));
+        choice.onchange = () => {
+            item.ai = inspectAI(item.text,choice.value);
+            displayMetadata(item);
+        };
+        label.append(choice);
+        main.append(label);
+    }
+    const full = ai.resolved || ai.original || ai.parameters;
+    if (full) {
+        const heading = dom('div',null,'actions');
+        heading.append(dom('h2',ai.resolved ? 'Resolved prompt' : ai.parameters && !ai.original ? 'Parameters' : 'Prompt template'),
+            copyButton(ai.resolved ? 'Copy exact prompt' : 'Copy text',full));
+        main.append(heading,dom('small',ai.source || (ai.parameters ? 'Saved settings' : 'Template only')));
+        const parsed = parseJSON(full);
+        const rows = captionFields(full);
+        if (cleanRows(rows).length) main.append(properties(rows));
+        if (parsed) {
+            const json = disclosure('Formatted JSON',dom('pre',JSON.stringify(parsed,null,2)));
+            json.open = !cleanRows(rows).length;
+            main.append(json);
+        } else main.append(dom('p',full,'prompt-text'));
+        if (ai.original && ai.original !== full) main.append(disclosure('Original prompt',dom('pre',ai.original)));
+    }
+    if (ai.negative) main.append(disclosure('Negative prompt',dom('pre',ai.negative)));
+    if (Object.keys(ai.wildcards).length) main.append(disclosure('Wildcard sources & seeds',properties(ai.wildcards)));
+    const capture = Object.fromEntries(Object.entries(camera).slice(0,8));
+    const hasCapture = cleanRows(capture).length > 0;
+    if (hasCapture) main.append(dom('h2','Capture settings'),properties(capture));
+    if (cleanRows(ai.fields).length) {
+        side.append(dom('h2','Generation settings'),properties(ai.fields));
+    }
+    const info = full || hasCapture ? side : main;
+    info.append(dom('h2','Image details'),properties(fields));
+    const details = Object.fromEntries(Object.entries(camera).slice(8));
+    if (cleanRows(details).length) side.append(dom('h2','Additional tags'),properties(details));
+    if (item.gps) {
+        const coords = [item.gps.latitude,item.gps.longitude].join(', ');
+        const gps = dom('div',coords);
+        gps.append(copyButton('Copy GPS',coords));
+        main.prepend(disclosure('Reveal GPS coordinates',gps));
+    }
+    const actions = dom('div',null,'actions');
+    const saveGraph = (text,suffix) => downloadBlob(new Blob([text],{type:'application/json'}),name+suffix+'.json');
+    if (ai.workflow) actions.append(action('Download workflow',()=>saveGraph(ai.workflowText,'_workflow'),true));
+    if (ai.graph) actions.append(action('API graph',()=>saveGraph(ai.graphText,'_api')));
+    actions.append(action('Add to collage',()=>sendToCollage([item])));
+    side.prepend(actions);
+    const downloads = dom('div',null,'actions');
+    downloads.append(action('Export JSON',()=>exportJSON({...report(item),tags:item.exif,structure:item.structure,text:item.text},name+'_metadata')),
+        action('Shareable report',()=>exportJSON(report(item,true),'image-settings')),
+        action('Clean PNG',event=>cleanCopy(item,event.currentTarget)));
+    side.append(dom('h2','Downloads'),downloads,dom('small','Shareable reports include basic image and exposure settings. Clean PNG re-encodes the visible frame without source metadata.'));
+    output.append(technicalDetails(item));
+}
 
+async function readFiles(files, append) {
+    if (!files.length) return;
+    const id = ++batchId;
+    const errors = [];
+    const loaded = [];
+    for (const file of files) {
+        if (id !== batchId) return;
+        byId('meta-status').textContent = 'Reading ' + file.name;
+        try { loaded.push(await inspect(file)); }
+        catch { errors.push(file.name); }
+    }
+    if (id !== batchId) return;
+    byId('meta-status').textContent = errors.length ? 'Could not read ' + errors.join(', ') : '';
+    if (!loaded.length) return;
+    records = append ? records.concat(loaded) : loaded;
+    byId('uploadZone').hidden = true;
+    byId('batch').hidden = false;
+    for (const key of ['compare','csv','batch-json','send-all','file-list']) byId(key).hidden = records.length < 2;
+    byId('file-list').replaceChildren(...records.map(item => action(item.name,()=>displayMetadata(item))));
+    displayMetadata(loaded[0]);
+}
+
+function sendToCollage(items) {
+    location.hash = 'collage';
+    addPhotos(items.map(item => item.file));
+}
+
+let appendBatch = false;
+function chooseImages(append) {
+    appendBatch = append;
+    byId('fileInput').click();
+}
+byId('uploadZone').onclick = byId('change').onclick = () => chooseImages(false);
+byId('more').onclick = () => chooseImages(true);
+byId('fileInput').onchange = event => {
+    readFiles(Array.from(event.target.files),appendBatch);
+    event.target.value = '';
+};
+bindDrop(byId('metadata-tab'),files=>readFiles(files,false));
+byId('csv').onclick = () => exportBatch(true);
+byId('batch-json').onclick = () => exportBatch(false);
+byId('compare').onclick = comparison;
+byId('send-all').onclick = () => sendToCollage(records);
+byId('clear-meta').onclick = () => {
+    batchId++;
+    releasePreview();
+    records = [];
+    byId('file-list').replaceChildren();
+    byId('output').replaceChildren();
+    byId('batch').hidden = true;
+    byId('uploadZone').hidden = false;
+    byId('meta-status').textContent = '';
+};

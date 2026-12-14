@@ -1,150 +1,3 @@
-// ============================================================
-// IMAGE MERGER — mobile-first progressive reveal
-// ============================================================
-
-// ── State ──────────────────────────────────────────────────
-let mergeItems = [];
-// Each item: { file, dataUrl, img, width, height, imageOffsetX, imageOffsetY }
-
-let selectedTemplateId = null;
-let imageFit        = 'cover'; // 'contain' | 'cover' | 'fill'
-let spacing         = 6;         // px — gap + outer frame
-let cornerRadius    = 0;         // px — cell corner rounding
-let frameColor      = '#0d1117';
-let outputScale     = 1.0;
-
-// Image-pan state (cover mode drag)
-let isPanningImage  = false;
-let panCellIndex    = -1;
-let panStartX       = 0;
-let panStartY       = 0;
-let panLastX        = 0;
-let panLastY        = 0;
-let panMoved        = false;
-
-// Click-to-swap state
-let selectedCellIndex = -1;
-
-// ── State machine ───────────────────────────────────────────
-function setState(state) {
-    // state: 'empty' | 'loaded'
-    document.getElementById('merger-dropzone').hidden = (state !== 'empty');
-    document.getElementById('merger-loaded').hidden   = (state === 'empty');
-}
-
-function toggleAdvanced() {
-    const panel  = document.getElementById('merger-advanced');
-    const toggle = document.getElementById('merger-advanced-toggle');
-    const icon   = document.getElementById('merger-toggle-icon');
-    const isOpen = !panel.hidden;
-
-    panel.hidden = isOpen;
-    toggle.setAttribute('aria-expanded', String(!isOpen));
-    icon.classList.toggle('open', !isOpen);
-}
-
-// ── Boot ────────────────────────────────────────────────────
-function initMerger() {
-    const dropzone   = document.getElementById('merger-dropzone');
-    const fileInput  = document.getElementById('merger-file-input');
-    const addBtn     = document.getElementById('merger-add-btn');
-    const addInput   = document.getElementById('merger-add-input');
-    const clearBtn   = document.getElementById('merger-clear-btn');
-    const advToggle  = document.getElementById('merger-advanced-toggle');
-    const dlBtn      = document.getElementById('merger-download-btn');
-
-    if (!dropzone) return; // tab not on page
-
-    // Drop zone click + drag
-    dropzone.addEventListener('click', () => fileInput.click());
-    dropzone.addEventListener('dragover',  e => { e.preventDefault(); dropzone.classList.add('drag-over'); });
-    dropzone.addEventListener('dragleave', e => { if (e.target === dropzone) dropzone.classList.remove('drag-over'); });
-    dropzone.addEventListener('drop', e => {
-        e.preventDefault();
-        dropzone.classList.remove('drag-over');
-        handleFiles(e.dataTransfer.files);
-    });
-
-    fileInput.addEventListener('change', e => handleFiles(e.target.files));
-
-    // Add more
-    addBtn.addEventListener('click', () => addInput.click());
-    addInput.addEventListener('change', e => handleFiles(e.target.files));
-
-    // Clear
-    clearBtn.addEventListener('click', () => {
-        mergeItems = [];
-        selectedTemplateId = null;
-        selectedCellIndex  = -1;
-        setState('empty');
-    });
-
-    // Advanced toggle
-    advToggle.addEventListener('click', toggleAdvanced);
-
-    // Download
-    dlBtn.addEventListener('click', openDownloadModal);
-
-    // Advanced controls
-    wireAdvancedControls();
-
-    // Modal
-    wireModal();
-
-    // Image pan (cover mode)
-    wirePan();
-
-    // Initial state
-    setState('empty');
-}
-
-// ── File handling ────────────────────────────────────────────
-async function handleFiles(files) {
-    if (!files || files.length === 0) return;
-
-    const promises = Array.from(files)
-        .filter(f => f.type.startsWith('image/'))
-        .map(file => loadImageFile(file));
-
-    const loaded = await Promise.all(promises);
-    loaded.forEach(item => { if (item) mergeItems.push(item); });
-
-    if (mergeItems.length === 0) return;
-
-    // On first load, pick default template for count
-    if (selectedTemplateId === null || !templateFitsCount(selectedTemplateId, mergeItems.length)) {
-        selectedTemplateId = defaultTemplateFor(mergeItems.length);
-    }
-
-    selectedCellIndex = -1;
-    setState('loaded');
-    renderTemplateStrip();
-    updatePreview();
-    updateDownloadButton();
-}
-
-function loadImageFile(file) {
-    return new Promise(resolve => {
-        const reader = new FileReader();
-        reader.onload = e => {
-            const img = new Image();
-            img.onload = () => resolve({
-                file,
-                dataUrl: e.target.result,
-                img,
-                width:  img.width,
-                height: img.height,
-                imageOffsetX: 50,
-                imageOffsetY: 50
-            });
-            img.onerror = () => resolve(null);
-            img.src = e.target.result;
-        };
-        reader.readAsDataURL(file);
-    });
-}
-
-// ── Layout builders (keep as-is from original) ──────────────
 function buildGridLayout(count, columns) {
     const rows = Math.max(1, Math.ceil(count / columns));
     const cells = [];
@@ -303,32 +156,6 @@ function getClipPolygonArray(type) {
     return null;
 }
 
-function getClipPolygonPoints(type) {
-    const points = getClipPolygonArray(type);
-    if (!points) return null;
-    return points.map(point => `${point[0] * 100}% ${point[1] * 100}%`).join(', ');
-}
-
-function extendLayoutWithOverflow(layout, count) {
-    if (!layout || count <= layout.cells.length) {
-        return layout;
-    }
-    const extraCount = count - layout.cells.length;
-    const extraRows = Math.ceil(extraCount / layout.columns);
-    const startRow = layout.rows;
-    const extraCells = [];
-    for (let i = 0; i < extraCount; i++) {
-        const row = startRow + Math.floor(i / layout.columns);
-        const col = i % layout.columns;
-        extraCells.push({ index: layout.cells.length + i, row, col, rowSpan: 1, colSpan: 1 });
-    }
-    return {
-        columns: layout.columns,
-        rows: layout.rows + extraRows,
-        cells: layout.cells.concat(extraCells)
-    };
-}
-
 // ── Template library ─────────────────────────────────────────
 const templateLibrary = [
     {
@@ -399,11 +226,11 @@ const templateLibrary = [
         minImages: 2,
         maxImages: 2,
         layout: () => ({
-            columns: 2,
+            columns: 1,
             rows: 1,
             cells: [
                 { index: 0, row: 0, col: 0, rowSpan: 1, colSpan: 1, clip: 'diag-left' },
-                { index: 1, row: 0, col: 1, rowSpan: 1, colSpan: 1, clip: 'diag-right' }
+                { index: 1, row: 0, col: 0, rowSpan: 1, colSpan: 1, clip: 'diag-right' }
             ]
         }),
         thumbnail: '<svg viewBox="0 0 100 100" width="100%" height="100%"><polygon points="6,6 94,6 6,94" /><polygon points="94,6 94,94 6,94" /></svg>'
@@ -1116,545 +943,460 @@ const templateLibrary = [
     }
 ];
 
-// ── Template helpers ─────────────────────────────────────────
-function getAutoGridColumns(count) {
-    if (count <= 1) return 1;
-    if (count <= 2) return 2;
-    if (count <= 4) return 2;
-    if (count <= 6) return 3;
-    return 4;
+let photos = [];
+let layoutId;
+let selection = -1;
+let category = 'All layouts';
+const past = [];
+const future = [];
+let importing = false;
+let dragging;
+const preview = byId('preview');
+const frame = byId('merger-preview');
+const dialog = byId('merger-modal');
+const settings = ['ratio','width','height','fit','spacing','radius','backdrop','color','captions'];
+
+function snapshot() {
+    return {
+        photos: photos.map(photo => ({...photo})), layoutId,
+        settings: Object.fromEntries(settings.map(id => [id,byId(id).value]))
+    };
 }
 
-function getLayoutConfig(count) {
-    if (count === 0) return { columns: 1, rows: 1, cells: [] };
-
-    if (selectedTemplateId) {
-        const tpl = templateLibrary.find(t => t.id === selectedTemplateId);
-        if (tpl) {
-            if (tpl.isGrid) return tpl.layout(count);
-            const base = Math.min(count, tpl.maxImages);
-            const layout = tpl.layout(base);
-            if (layout) return extendLayoutWithOverflow(layout, count);
-        }
-    }
-
-    return buildGridLayout(count, getAutoGridColumns(count));
+function remember(state = snapshot()) {
+    past.push(state);
+    if (past.length > 15) past.shift();
+    future.length = 0;
+    updateHistory();
 }
 
-function templateFitsCount(templateId, count) {
-    const tpl = templateLibrary.find(t => t.id === templateId);
-    if (!tpl) return false;
-    if (tpl.isGrid) return count >= tpl.minImages;
-    return count >= tpl.minImages && count <= tpl.maxImages;
+function travel(from, to) {
+    if (!from.length) return;
+    to.push(snapshot());
+    const state = from.pop();
+    photos = state.photos;
+    layoutId = state.layoutId;
+    for (const [key,value] of Object.entries(state.settings)) byId(key).value = value;
+    refresh();
 }
 
-function defaultTemplateFor(count) {
-    const named = templateLibrary.find(t => !t.isGrid && count >= t.minImages && count <= t.maxImages);
-    if (named) return named.id;
-    const cols = getAutoGridColumns(count);
-    const gridId = `grid-${cols}col`;
-    return templateLibrary.find(t => t.id === gridId) ? gridId : 'grid-2col';
+function updateHistory() {
+    byId('undo').disabled = !past.length;
+    byId('redo').disabled = !future.length;
+    byId('history-bar').hidden = !photos.length && !past.length && !future.length;
+    byId('merger-clear-btn').hidden = !photos.length;
+    byId('merger-add-btn').hidden = !photos.length;
 }
 
-// ── Template strip renderer ───────────────────────────────────
-function renderTemplateStrip() {
-    const strip = document.getElementById('merger-strip');
-    if (!strip) return;
+function available() {
+    return templateLibrary.filter(t => photos.length >= t.minImages && (t.isGrid || photos.length <= t.maxImages));
+}
 
-    const count = mergeItems.length;
-    const available = templateLibrary.filter(t =>
-        t.isGrid
-            ? count >= t.minImages
-            : count >= t.minImages && count <= t.maxImages
-    );
+function family(t) {
+    if (t.isGrid || /grid|row-|two-by/.test(t.id)) return 'Grid';
+    if (/panorama|banner/.test(t.id)) return 'Cinematic';
+    if (/split|diptych/.test(t.id)) return 'Comparison';
+    if (/focus|spotlight/.test(t.id)) return 'Social';
+    return 'Editorial';
+}
 
-    strip.innerHTML = available.map(tpl => {
-        const isActive = tpl.id === selectedTemplateId;
-        return `<button
-            class="bb-merger__template-btn${isActive ? ' active' : ''}"
-            data-template="${tpl.id}"
-            title="${tpl.id.replace(/-/g, ' ')}"
-            role="option"
-            aria-selected="${isActive}"
-        >${tpl.thumbnail}</button>`;
-    }).join('');
-
-    strip.querySelectorAll('.bb-merger__template-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            selectedTemplateId = btn.dataset.template;
-            selectedCellIndex  = -1;
-            renderTemplateStrip();
-            updatePreview();
+function renderLayouts() {
+    const options = available();
+    const groups = ['All layouts', ...new Set(options.map(family))];
+    if (!groups.includes(category)) category = groups[0];
+    byId('family').replaceChildren(...groups.map(group => new Option(group,group,false,group===category)));
+    const buttons = options.filter(t => category === groups[0] || family(t) === category).map(t => {
+        const btn = action('', () => {
+            if (layoutId === t.id) return;
+            remember();
+            layoutId = t.id;
+            selectPhoto(-1);
+            for (const b of byId('merger-strip').children) b.setAttribute('aria-pressed', b === btn);
+            renderPreview();
         });
+        btn.innerHTML = t.thumbnail;
+        btn.title = t.id.replaceAll('-', ' ');
+        btn.dataset.template = t.id;
+        btn.setAttribute('aria-label',btn.title);
+        btn.setAttribute('aria-pressed',t.id===layoutId);
+        return btn;
     });
+    byId('merger-strip').replaceChildren(...buttons);
 }
 
-// ── Dimensions ──────────────────────────────────────────────
-function calculateMergeDimensions() {
-    if (mergeItems.length === 0) return null;
-
-    // Find max dimensions for cell sizing
-    let cellWidth = 0, cellHeight = 0;
-    mergeItems.forEach(item => {
-        cellWidth  = Math.max(cellWidth,  item.width);
-        cellHeight = Math.max(cellHeight, item.height);
-    });
-
-    // Default cell size if no images
-    if (cellWidth  === 0) cellWidth  = 800;
-    if (cellHeight === 0) cellHeight = 600;
-
-    const layout = getLayoutConfig(mergeItems.length);
-    const canvasWidth  = cellWidth  * layout.columns;
-    const canvasHeight = cellHeight * layout.rows;
-
-    return { width: canvasWidth, height: canvasHeight, cellWidth, cellHeight, layout };
+function dimensions() {
+    const layout = templateLibrary.find(t => t.id === layoutId).layout(photos.length);
+    let width = Math.max(...photos.map(i=>i.width)) * layout.columns;
+    let height = Math.max(...photos.map(i=>i.height)) * layout.rows;
+    const ratio = byId('ratio').value;
+    if (ratio === 'custom') {
+        width = Math.max(1, Math.min(32767,Math.round(+byId('width').value)));
+        height = Math.max(1, Math.min(32767,Math.round(+byId('height').value)));
+    } else if (ratio !== 'auto') {
+        const [x,y] = ratio.split(':').map(Number);
+        const factor = Math.max(1,Math.round(Math.max(width,height) / Math.max(x,y)));
+        width = x * factor;
+        height = y * factor;
+    }
+    return {layout,width,height};
 }
 
-// ── Preview renderer ────────────────────────────────────────
-function updatePreview() {
-    const container = document.getElementById('merger-preview');
-    if (!container) return;
+function scaledSize(dims) {
+    const edge = byId('edge').value;
+    const limit = edge === 'auto' && dims.width*dims.height > 16777216 ? 4096 : Number(edge);
+    const scale = edge === 'percent' ? byId('scale').value / 100 :
+        limit ? limit / Math.max(dims.width,dims.height) : 1;
+    return {width: Math.max(1,Math.round(dims.width*scale)),height: Math.max(1,Math.round(dims.height*scale)), scale};
+}
 
-    if (mergeItems.length === 0) {
-        container.innerHTML = '';
+function cellRect(dims, index) {
+    const {rows,columns,cells} = dims.layout;
+    const cell = cells[index];
+    const width = dims.width / columns;
+    const height = dims.height / rows;
+    return {
+        x:cell.col * width, y:cell.row * height,
+        w:cell.colSpan * width, h:cell.rowSpan * height,
+        polygon:getClipPolygonArray(cell.clip)
+    };
+}
+
+function photoRect(dims, index) {
+    const rect = cellRect(dims,index);
+    const item = photos[index];
+    const pad = Math.min(+byId('spacing').value, rect.w/3, rect.h/3);
+    const w = rect.w - pad*2, h = rect.h - pad*2;
+    const fit = item.fit || byId('fit').value;
+    const factor = fit === 'Cover' ? Math.max(w/item.width,h/item.height) : Math.min(w/item.width,h/item.height);
+    return {...rect, x:rect.x+pad, y:rect.y+pad, w, h,
+        sw:(fit === 'Fill' ? w : item.width*factor)*item.zoom,
+        sh:(fit === 'Fill' ? h : item.height*factor)*item.zoom};
+}
+
+function paintBackground(ctx,dims) {
+    ctx.setTransform(ctx.canvas.width/dims.width,0,0,ctx.canvas.height/dims.height,0,0);
+    const type = byId('backdrop').value;
+    if (type === 'Transparent') return;
+    ctx.fillStyle = byId('color').value;
+    ctx.fillRect(0,0,dims.width,dims.height);
+    if (type === 'Blurred') {
+        // Blur a small backdrop once, including in browsers without canvas filters.
+        const thumb = document.createElement('canvas');
+        thumb.width = thumb.height = 20;
+        thumb.getContext('2d').drawImage(photos[0].thumb,0,0,20,20);
+        ctx.save();
+        ctx.globalAlpha = .72;
+        ctx.drawImage(thumb,0,0,dims.width,dims.height);
+        ctx.restore();
+    }
+}
+
+function paintPhoto(ctx,dims,index,image) {
+    const {x,y,w,h,sw,sh,polygon} = photoRect(dims,index);
+    const item = photos[index];
+    ctx.save();
+    ctx.beginPath();
+    const radius = Math.min(+byId('radius').value,w/2,h/2);
+    if (radius && ctx.roundRect) ctx.roundRect(x,y,w,h,radius);
+    else ctx.rect(x,y,w,h);
+    ctx.clip();
+    if (polygon) {
+        ctx.beginPath();
+        polygon.forEach(([px,py],i)=>{
+            if (i===0) ctx.moveTo(x+px*w,y+py*h);
+            else ctx.lineTo(x+px*w,y+py*h);
+        });
+        ctx.closePath();
+        ctx.clip();
+    }
+    ctx.drawImage(image,x+(w-sw)*item.x,y+(h-sh)*item.y,sw,sh);
+    const mode = byId('captions').value;
+    const caption = {Seed:item.seed,Model:item.model,Filename:item.file.name}[mode];
+    if (present(caption)) {
+        const size = Math.min(w/19,h/10);
+        const center = polygon ? y+h*.52 : y+h-size;
+        ctx.fillStyle = 'rgba(0,0,0,.72)';
+        ctx.fillRect(x,center-size,w,size*2);
+        ctx.fillStyle = '#fff';
+        ctx.font = size+'px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(caption),x+w/2,center,w*.92);
+    }
+    ctx.restore();
+}
+
+function drawPreview(dims) {
+    const ctx = preview.getContext('2d');
+    ctx.resetTransform();
+    ctx.clearRect(0,0,preview.width,preview.height);
+    paintBackground(ctx,dims);
+    photos.forEach((photo,i)=>paintPhoto(ctx,dims,i,photo.thumb));
+}
+
+function selectPhoto(index) {
+    selection = index;
+    byId('cell-tools').hidden = index < 0;
+    const item = photos[index];
+    if (item) {
+        byId('zoom').value = item.zoom;
+        byId('cell-fit').value = item.fit;
+    }
+    byId('hint').textContent = item ? 'Photo ' + (index+1) + ' · Select another to swap, or tap again to deselect.' :
+        'Drag to crop. Select two photos to swap them.';
+    for (const btn of byId('cells').children) btn.setAttribute('aria-pressed',Number(btn.dataset.cell)===index);
+}
+
+function swapOrSelect(index) {
+    if (selection < 0 || selection === index) return selectPhoto(selection === index ? -1 : index);
+    remember();
+    [photos[index],photos[selection]] = [photos[selection],photos[index]];
+    selectPhoto(-1);
+    renderPreview();
+}
+
+function renderPreview() {
+    if (!photos.length || byId('collage-tab').hidden) return;
+    const dims = dimensions();
+    const scale = Math.min(frame.parentElement.clientWidth / dims.width, Math.min(innerHeight*.54,620)/dims.height);
+    if (!scale) return;
+    const density = Math.min(devicePixelRatio,2);
+    frame.style.width = dims.width*scale+'px';
+    frame.style.height = dims.height*scale+'px';
+    preview.width = Math.max(1,Math.round(dims.width*scale*density));
+    preview.height = Math.max(1,Math.round(dims.height*scale*density));
+    drawPreview(dims);
+    const cells = byId('cells');
+    if (cells.childElementCount !== photos.length) {
+        cells.replaceChildren(...photos.map((_,i)=>{
+            const btn = action('',()=>swapOrSelect(i));
+            btn.dataset.cell = i;
+            return btn;
+        }));
+    }
+    photos.forEach((item,i)=>{
+        const {x,y,w,h,polygon} = cellRect(dims,i);
+        const btn = cells.children[i];
+        btn.style.clipPath = polygon ? 'polygon('+polygon.map(([x,y])=>x*100+'% '+y*100+'%').join(',')+')' : '';
+        btn.setAttribute('aria-label','Photo '+(i+1)+' · '+item.file.name);
+        btn.setAttribute('aria-pressed',selection===i);
+        Object.assign(btn.style,{left:x*scale+'px',top:y*scale+'px',width:w*scale+'px',height:h*scale+'px'});
+    });
+    updateExport();
+}
+
+function refresh() {
+    updateHistory();
+    byId('merger-loaded').hidden = !photos.length;
+    byId('merger-dropzone').hidden = !!photos.length;
+    byId('custom-size').hidden = byId('ratio').value !== 'custom';
+    byId('color-row').hidden = byId('backdrop').value === 'Transparent';
+    byId('count').textContent = photos.length + (photos.length === 1 ? ' image' : ' images');
+    selectPhoto(-1);
+    if (!photos.length) {
+        byId('cells').replaceChildren();
+        preview.width = 1;
         return;
     }
-
-    const dims = calculateMergeDimensions();
-    const layout = dims.layout;
-
-    // Responsive: constrain to container width
-    const maxW = container.clientWidth  || 800;
-    const maxH = Math.min(window.innerHeight * 0.55, 600);
-    const aspect = dims.width / dims.height;
-
-    let previewW, previewH;
-    if (aspect > maxW / maxH) {
-        previewW = maxW;
-        previewH = maxW / aspect;
-    } else {
-        previewH = maxH;
-        previewW = maxH * aspect;
+    const choices = available();
+    if (!choices.some(t=>t.id===layoutId)) {
+        const fallback = photos.length === 1 ? 'grid-1col' : 'grid-4col';
+        layoutId = choices.find(t => !t.isGrid && photos.length > 1)?.id || fallback;
     }
-
-    // Scale spacing for preview
-    const spacingPx = Math.max(0, Math.round(spacing * (previewW / dims.width)));
-    const radiusPx  = Math.max(0, Math.round(cornerRadius * (previewW / dims.width)));
-
-    let gridStyle = [
-        `display:grid`,
-        `width:${previewW}px`,
-        `height:${previewH}px`,
-        `margin:0 auto`,
-        `grid-template-columns:repeat(${layout.columns},1fr)`,
-        `grid-template-rows:repeat(${layout.rows},1fr)`,
-        `gap:0`
-    ].join(';');
-
-    let html = `<div style="${gridStyle}">`;
-
-    mergeItems.forEach((item, index) => {
-        const cell = layout.cells[index];
-        if (!cell) return;
-
-        const fitCss = imageFit === 'cover' ? 'cover'
-                     : imageFit === 'fill'  ? 'fill'
-                     : 'contain';
-
-        const clipPoints = cell.clip ? getClipPolygonPoints(cell.clip) : null;
-        const clipStyle  = clipPoints ? `clip-path:polygon(${clipPoints})` : '';
-
-        const cellStyle = [
-            `grid-column:${cell.col + 1}/span ${cell.colSpan}`,
-            `grid-row:${cell.row + 1}/span ${cell.rowSpan}`,
-            `background:${frameColor}`,
-            `padding:${spacingPx}px`,
-            `overflow:hidden`
-        ].join(';');
-
-        const innerStyle = [
-            `position:relative`,
-            `width:100%`,
-            `height:100%`,
-            `overflow:hidden`,
-            `border-radius:${radiusPx}px`,
-            clipStyle
-        ].filter(Boolean).join(';');
-
-        const posX = item.imageOffsetX ?? 50;
-        const posY = item.imageOffsetY ?? 50;
-        const imgStyle = [
-            `width:100%`,
-            `height:100%`,
-            `object-fit:${fitCss}`,
-            `object-position:${posX}% ${posY}%`,
-            `position:absolute`,
-            `top:0`,
-            `left:0`,
-            `display:block`
-        ].join(';');
-
-        html += `<div class="merger-cell" data-cell="${index}" style="${cellStyle}">`;
-        html += `<div style="${innerStyle}">`;
-        html += `<img src="${item.dataUrl}" class="merger-img${imageFit === 'cover' ? ' merger-image-cover' : ''}" data-cell="${index}" style="${imgStyle}">`;
-        html += `</div></div>`;
-    });
-
-    html += '</div>';
-    container.innerHTML = html;
-    updateCellSelection();
+    category = 'All layouts';
+    renderLayouts();
+    renderPreview();
 }
 
-// ── Advanced controls ────────────────────────────────────────
-function wireAdvancedControls() {
-    // Image Fit pills
-    document.querySelectorAll('#merger-fit-pills .bb-merger__pill').forEach(btn => {
-        btn.addEventListener('click', () => {
-            imageFit = btn.dataset.fit;
-            document.querySelectorAll('#merger-fit-pills .bb-merger__pill')
-                .forEach(b => b.classList.toggle('active', b === btn));
-            updatePreview();
-        });
-    });
-
-    // Spacing slider
-    const spacingSlider = document.getElementById('merger-spacing');
-    const spacingValue  = document.getElementById('merger-spacing-value');
-    spacingSlider.addEventListener('input', () => {
-        spacing = parseInt(spacingSlider.value);
-        spacingValue.textContent = spacing;
-        updatePreview();
-        updateDownloadButton();
-    });
-
-    // Corner radius slider
-    const radiusSlider = document.getElementById('merger-radius');
-    const radiusValue  = document.getElementById('merger-radius-value');
-    radiusSlider.addEventListener('input', () => {
-        cornerRadius = parseInt(radiusSlider.value);
-        radiusValue.textContent = cornerRadius;
-        updatePreview();
-    });
-
-    // Frame color pickers (keep in sync)
-    const colorPicker = document.getElementById('merger-color');
-    const colorText   = document.getElementById('merger-color-text');
-
-    colorPicker.addEventListener('input', () => {
-        frameColor = colorPicker.value;
-        colorText.value = frameColor;
-        updatePreview();
-    });
-
-    colorText.addEventListener('change', () => {
-        const val = colorText.value.trim();
-        if (/^#[0-9a-fA-F]{6}$/.test(val)) {
-            frameColor = val;
-            colorPicker.value = val;
-            updatePreview();
-        }
-    });
+async function addPhotos(files, replaceIndex = -1) {
+    if (!files.length || importing) return;
+    importing = true;
+    const loaded = [], errors = [];
+    const status = byId('merger-status');
+    const target = photos[replaceIndex];
+    for (const file of files) {
+        status.textContent = 'Opening ' + file.name;
+        try {
+            const img = await loadPhoto(file);
+            const width = img.naturalWidth, height = img.naturalHeight;
+            const ratio = Math.min(1, 900/Math.max(width,height));
+            const thumb = document.createElement('canvas');
+            thumb.width = Math.max(1,Math.round(width*ratio));
+            thumb.height = Math.max(1,Math.round(height*ratio));
+            thumb.getContext('2d').drawImage(img,0,0,thumb.width,thumb.height);
+            img.removeAttribute('src');
+            let meta = records.find(r => r.file === file);
+            if (!meta && file.type === 'image/png') {
+                try { meta = await inspect(file); }
+                catch { /* Decoded pixels are still usable without a caption. */ }
+            }
+            const info = meta?.ai.fields;
+            loaded.push({file,width,height,thumb,seed:info?.['Image seed'],model:info?.Model?.split?.(/[\\/]/).pop(),
+                fit:'',zoom:1,x:.5,y:.5});
+        } catch { errors.push(file.name); }
+    }
+    importing = false;
+    status.textContent = errors.length ? 'Could not decode ' + errors.join(', ') + '. Try PNG or JPEG.' : '';
+    if (!loaded.length || (target && target !== photos[replaceIndex])) return;
+    remember();
+    if (target) photos[replaceIndex] = loaded[0];
+    else photos.push(...loaded);
+    refresh();
 }
 
-// ── File size estimate ────────────────────────────────────────
-function estimateSizeMB(w, h) {
-    // PNG rough estimate: uncompressed RGBA ÷ 4 (typical PNG compression)
-    return ((w * h * 4) / 4 / 1024 / 1024).toFixed(1);
+function updateExport() {
+    const dims = dimensions();
+    const size = scaledSize(dims);
+    byId('edge').options[0].text = dims.width*dims.height > 16777216 ? 'Auto · 4K' : 'Auto · Original';
+    const label = size.width+' × '+size.height;
+    byId('merger-download-btn').textContent = 'Export · '+label;
+    byId('merger-modal-dims').textContent = label+' px';
+    byId('percent').textContent = Math.round(size.scale*100)+'%';
+    if (byId('edge').value !== 'percent') byId('scale').value = size.scale*100;
+    const transparent = byId('backdrop').value==='Transparent';
+    const format = byId('format');
+    format.querySelector('option:nth-child(2)').disabled = transparent;
+    if (transparent && format.value==='JPEG') format.value = 'PNG';
+    byId('quality-row').hidden = format.value==='PNG';
+    byId('quality-val').textContent = byId('quality').value+'%';
+    const bytes = size.width*size.height*4;
+    const large = bytes>64*1024*1024 || Math.max(size.width,size.height)>8192;
+    const reduced = byId('edge').value === 'auto' && size.scale < 1;
+    byId('export-info').textContent = reduced ? 'Scaled from '+dims.width+' × '+dims.height+' to reduce memory use.' : large ? 'Large canvas · '+formatSize(bytes)+' before encoding. Choose 2K or 4K for a smaller file.' :
+        transparent ? 'Transparency requires PNG or WebP.' : '';
 }
 
-function updateDownloadButton() {
-    const btn = document.getElementById('merger-download-btn');
-    if (!btn || mergeItems.length === 0) return;
-
-    const dims = calculateMergeDimensions();
-    const mb   = estimateSizeMB(
-        Math.round(dims.width  * outputScale),
-        Math.round(dims.height * outputScale)
-    );
-    btn.textContent = `⬇ Download  ·  ~${mb} MB`;
-}
-
-// ── Download modal ───────────────────────────────────────────
-function openDownloadModal() {
-    if (mergeItems.length === 0) return;
-
-    outputScale = 1.0;
-    updateModalInfo();
-
-    // Reset scale pills
-    document.querySelectorAll('#merger-modal-scales .bb-merger__pill')
-        .forEach(b => b.classList.toggle('active', b.dataset.scale === '1.0'));
-    document.getElementById('merger-custom-scale').value = '100';
-    document.getElementById('merger-custom-scale-value').textContent = '100';
-
-    document.getElementById('merger-modal').hidden = false;
-}
-
-function updateModalInfo() {
-    const dims = calculateMergeDimensions();
-    const w = Math.round(dims.width  * outputScale);
-    const h = Math.round(dims.height * outputScale);
-    const mb = estimateSizeMB(w, h);
-
-    document.getElementById('merger-modal-dims').textContent = `${w} × ${h}px`;
-    document.getElementById('merger-modal-size').textContent = `~${mb} MB`;
-}
-
-function wireModal() {
-    const modal = document.getElementById('merger-modal');
-
-    // Scale pills
-    document.querySelectorAll('#merger-modal-scales .bb-merger__pill').forEach(btn => {
-        btn.addEventListener('click', () => {
-            outputScale = parseFloat(btn.dataset.scale);
-            document.querySelectorAll('#merger-modal-scales .bb-merger__pill')
-                .forEach(b => b.classList.toggle('active', b === btn));
-            // Sync custom slider
-            const pct = Math.round(outputScale * 100);
-            document.getElementById('merger-custom-scale').value = pct;
-            document.getElementById('merger-custom-scale-value').textContent = pct;
-            updateModalInfo();
-        });
-    });
-
-    // Custom scale slider
-    document.getElementById('merger-custom-scale').addEventListener('input', function() {
-        outputScale = parseInt(this.value) / 100;
-        document.getElementById('merger-custom-scale-value').textContent = this.value;
-        // Deactivate preset pills
-        document.querySelectorAll('#merger-modal-scales .bb-merger__pill')
-            .forEach(b => b.classList.remove('active'));
-        updateModalInfo();
-    });
-
-    // Cancel
-    document.getElementById('merger-modal-cancel').addEventListener('click', () => {
-        modal.hidden = true;
-    });
-
-    // Confirm download
-    document.getElementById('merger-modal-confirm').addEventListener('click', () => {
-        modal.hidden = true;
-        downloadMergedImage();
-    });
-
-    // Close on backdrop click
-    modal.addEventListener('click', e => {
-        if (e.target === modal) modal.hidden = true;
-    });
-}
-
-// ── Canvas download engine ───────────────────────────────────
-async function downloadMergedImage() {
-    if (mergeItems.length === 0) return;
-
-    const dims = calculateMergeDimensions();
-    const canvasWidth  = Math.round(dims.width  * outputScale);
-    const canvasHeight = Math.round(dims.height * outputScale);
-    const baseCellW    = Math.round(dims.cellWidth  * outputScale);
-    const baseCellH    = Math.round(dims.cellHeight * outputScale);
-    const spacingOut   = Math.max(0, Math.round(spacing * outputScale));
-    const layout       = dims.layout || getLayoutConfig(mergeItems.length);
-
+async function exportCollage() {
+    const dims = dimensions();
+    const {width,height} = scaledSize(dims);
+    const format = byId('format').value.toLowerCase();
     const canvas = document.createElement('canvas');
-    canvas.width  = canvasWidth;
-    canvas.height = canvasHeight;
-    const ctx = canvas.getContext('2d');
-
-    ctx.fillStyle = frameColor;
-    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-
-    for (const [index, item] of mergeItems.entries()) {
-        const cell = layout.cells[index];
-        if (!cell) continue;
-
-        const x          = cell.col  * baseCellW;
-        const y          = cell.row  * baseCellH;
-        const cellWidth  = baseCellW * cell.colSpan;
-        const cellHeight = baseCellH * cell.rowSpan;
-        const innerX     = x + spacingOut;
-        const innerY     = y + spacingOut;
-        const innerW     = Math.max(1, cellWidth  - spacingOut * 2);
-        const innerH     = Math.max(1, cellHeight - spacingOut * 2);
-
-        // Draw frame background
-        if (spacingOut > 0) {
-            ctx.fillStyle = frameColor;
-            ctx.fillRect(x, y, cellWidth, cellHeight);
+    const status = byId('export-info');
+    const form = dialog.querySelector('form');
+    form.inert = true;
+    dialog.oncancel = e=>e.preventDefault();
+    try {
+        if (width*height>100000000 || Math.max(width,height)>32767) throw new Error('Canvas too large. Try 4K or 2K.');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        paintBackground(ctx,dims);
+        for (const [i,item] of photos.entries()) {
+            status.textContent = 'Rendering '+(i+1)+' of '+photos.length;
+            const img = await loadPhoto(item.file);
+            paintPhoto(ctx,dims,i,img);
+            img.removeAttribute('src');
         }
-
-        // Clip polygon (diagonal split, hex, heart)
-        const clipPts = cell.clip ? getClipPolygonArray(cell.clip) : null;
-        if (clipPts) {
-            ctx.save();
-            ctx.beginPath();
-            clipPts.forEach(([px, py], i) => {
-                const cx = innerX + px * innerW;
-                const cy = innerY + py * innerH;
-                i === 0 ? ctx.moveTo(cx, cy) : ctx.lineTo(cx, cy);
-            });
-            ctx.closePath();
-            ctx.clip();
-        } else if (cornerRadius > 0) {
-            const r = Math.max(0, Math.round(cornerRadius * outputScale));
-            ctx.save();
-            ctx.beginPath();
-            ctx.roundRect(innerX, innerY, innerW, innerH, r);
-            ctx.clip();
-        }
-
-        // Draw image
-        if (imageFit === 'cover' || imageFit === 'contain') {
-            const scale = imageFit === 'cover'
-                ? Math.max(innerW / item.width, innerH / item.height)
-                : Math.min(innerW / item.width, innerH / item.height);
-            const sw = item.width  * scale;
-            const sh = item.height * scale;
-            const ox = (innerW - sw) * ((item.imageOffsetX ?? 50) / 100);
-            const oy = (innerH - sh) * ((item.imageOffsetY ?? 50) / 100);
-            ctx.drawImage(item.img, innerX + ox, innerY + oy, sw, sh);
-        } else {
-            // fill
-            ctx.drawImage(item.img, innerX, innerY, innerW, innerH);
-        }
-
-        if (clipPts || cornerRadius > 0) {
-            ctx.restore();
-        }
-    }
-
-    canvas.toBlob(blob => {
-        const url = URL.createObjectURL(blob);
-        const a   = document.createElement('a');
-        a.href     = url;
-        a.download = `merged_${Date.now()}.png`;
-        a.click();
-        URL.revokeObjectURL(url);
-    }, 'image/png');
-}
-
-// ── Click-to-swap ────────────────────────────────────────────
-function handleCellClick(index) {
-    if (selectedCellIndex === -1) {
-        selectedCellIndex = index;
-        updateCellSelection();
-    } else if (selectedCellIndex === index) {
-        selectedCellIndex = -1;
-        updateCellSelection();
-    } else {
-        [mergeItems[selectedCellIndex], mergeItems[index]] =
-            [mergeItems[index], mergeItems[selectedCellIndex]];
-        selectedCellIndex = -1;
-        updatePreview();
+        const blob = await encodeCanvas(canvas,'image/'+format,byId('quality').value/100);
+        downloadBlob(blob,'collage_'+Date.now()+'.'+format);
+        byId('merger-status').textContent = 'Exported '+format.toUpperCase()+' · '+formatSize(blob.size);
+        dialog.close();
+    } catch (error) {
+        status.textContent = error.message+' Try a smaller long edge.';
+    } finally {
+        canvas.width = 1;
+        form.inert = false;
+        dialog.oncancel = null;
     }
 }
 
-function updateCellSelection() {
-    const preview = document.getElementById('merger-preview');
-    if (!preview) return;
-    preview.querySelectorAll('.merger-cell').forEach(el => {
-        const idx = parseInt(el.dataset.cell, 10);
-        el.classList.toggle('merger-cell--selected', idx === selectedCellIndex);
-    });
-    preview.classList.toggle('merger-preview--selecting', selectedCellIndex >= 0);
+byId('merger-dropzone').onclick = byId('merger-add-btn').onclick = () => byId('merger-file-input').click();
+byId('replace').onclick = () => byId('replace-input').click();
+for (const id of ['merger-file-input','replace-input']) {
+    byId(id).onchange = event => {
+        addPhotos(Array.from(event.target.files), id === 'replace-input' ? selection : -1);
+        event.target.value = '';
+    };
+}
+bindDrop(byId('collage-tab'),files=>addPhotos(files));
+byId('undo').onclick = () => travel(past,future);
+byId('redo').onclick = () => travel(future,past);
+byId('merger-clear-btn').onclick = () => {
+    remember();
+    photos = [];
+    layoutId = null;
+    byId('merger-status').textContent = '';
+    refresh();
+};
+byId('remove').onclick = () => {
+    remember();
+    photos.splice(selection,1);
+    refresh();
+};
+byId('reset').onclick = () => {
+    remember();
+    Object.assign(photos[selection],{fit:'',zoom:1,x:.5,y:.5});
+    selectPhoto(selection);
+    renderPreview();
+};
+byId('family').onchange = event => {
+    category = event.target.value;
+    renderLayouts();
+};
+
+// Group a continuous slider or number edit into one undo step.
+for (const id of [...settings, 'cell-fit','zoom']) {
+    const control = byId(id);
+    let before;
+    control.onfocus = control.onpointerdown = () => { before = snapshot(); };
+    control.oninput = () => {
+        if (before) remember(before);
+        before = null;
+        if (id === 'cell-fit') photos[selection].fit = control.value;
+        if (id === 'zoom') photos[selection].zoom = +control.value;
+        byId('custom-size').hidden = byId('ratio').value !== 'custom';
+        byId('color-row').hidden = byId('backdrop').value === 'Transparent';
+        renderPreview();
+    };
+    control.onchange = () => { before = snapshot(); };
+    control.onblur = () => { before = null; };
 }
 
-// ── Image pan + tap-to-swap (unified) ───────────────────────
-function wirePan() {
-    // ── Mouse ────────────────────────────────────────────────
-    document.addEventListener('mousedown', e => {
-        const cell = e.target.closest('.merger-cell');
-        if (!cell) return;
-        panCellIndex = parseInt(cell.dataset.cell, 10);
-        panStartX = e.clientX;
-        panStartY = e.clientY;
-        panLastX  = e.clientX;
-        panLastY  = e.clientY;
-        panMoved  = false;
-        if (imageFit === 'cover') {
-            isPanningImage = true;
-            e.preventDefault();
-        }
-    });
-
-    document.addEventListener('mousemove', e => {
-        if (panCellIndex < 0) return;
-        const totalDx = e.clientX - panStartX;
-        const totalDy = e.clientY - panStartY;
-        if (Math.abs(totalDx) > 4 || Math.abs(totalDy) > 4) panMoved = true;
-
-        if (isPanningImage && panMoved) {
-            const item = mergeItems[panCellIndex];
-            if (item) {
-                const dx = e.clientX - panLastX;
-                const dy = e.clientY - panLastY;
-                const preview = document.getElementById('merger-preview');
-                const w = preview.clientWidth  || 400;
-                const h = preview.clientHeight || 300;
-                item.imageOffsetX = Math.max(0, Math.min(100, (item.imageOffsetX ?? 50) - (dx / w * 100)));
-                item.imageOffsetY = Math.max(0, Math.min(100, (item.imageOffsetY ?? 50) - (dy / h * 100)));
-                const imgEl = preview.querySelector(`.merger-img[data-cell="${panCellIndex}"]`);
-                if (imgEl) imgEl.style.objectPosition = `${item.imageOffsetX}% ${item.imageOffsetY}%`;
-            }
-        }
-        panLastX = e.clientX;
-        panLastY = e.clientY;
-    });
-
-    document.addEventListener('mouseup', () => {
-        if (!panMoved && panCellIndex >= 0) handleCellClick(panCellIndex);
-        isPanningImage = false;
-        panCellIndex   = -1;
-        panMoved       = false;
-    });
-
-    // ── Touch ────────────────────────────────────────────────
-    document.addEventListener('touchstart', e => {
-        const cell = e.target.closest('.merger-cell');
-        if (!cell) return;
-        panCellIndex = parseInt(cell.dataset.cell, 10);
-        panStartX = e.touches[0].clientX;
-        panStartY = e.touches[0].clientY;
-        panLastX  = e.touches[0].clientX;
-        panLastY  = e.touches[0].clientY;
-        panMoved  = false;
-        if (imageFit === 'cover') {
-            isPanningImage = true;
-            e.preventDefault();
-        }
-    }, { passive: false });
-
-    document.addEventListener('touchmove', e => {
-        if (panCellIndex < 0) return;
-        const totalDx = e.touches[0].clientX - panStartX;
-        const totalDy = e.touches[0].clientY - panStartY;
-        if (Math.abs(totalDx) > 4 || Math.abs(totalDy) > 4) panMoved = true;
-
-        if (isPanningImage && panMoved) {
-            const item = mergeItems[panCellIndex];
-            if (item) {
-                const dx = e.touches[0].clientX - panLastX;
-                const dy = e.touches[0].clientY - panLastY;
-                const preview = document.getElementById('merger-preview');
-                const w = preview.clientWidth  || 400;
-                const h = preview.clientHeight || 300;
-                item.imageOffsetX = Math.max(0, Math.min(100, (item.imageOffsetX ?? 50) - (dx / w * 100)));
-                item.imageOffsetY = Math.max(0, Math.min(100, (item.imageOffsetY ?? 50) - (dy / h * 100)));
-                const imgEl = preview.querySelector(`.merger-img[data-cell="${panCellIndex}"]`);
-                if (imgEl) imgEl.style.objectPosition = `${item.imageOffsetX}% ${item.imageOffsetY}%`;
-            }
-        }
-        panLastX = e.touches[0].clientX;
-        panLastY = e.touches[0].clientY;
-    }, { passive: true });
-
-    document.addEventListener('touchend', () => {
-        if (!panMoved && panCellIndex >= 0) handleCellClick(panCellIndex);
-        isPanningImage = false;
-        panCellIndex   = -1;
-        panMoved       = false;
-    });
+const cells = byId('cells');
+cells.onpointerdown = event => {
+    const btn = event.target.closest('button');
+    if (!btn || !event.isPrimary || event.button !== 0) return;
+    btn.setPointerCapture(event.pointerId);
+    const index = Number(btn.dataset.cell);
+    const {x,y} = photos[index];
+    dragging = {index,x,y,left:event.clientX,top:event.clientY,id:event.pointerId};
+};
+cells.onpointermove = event => {
+    if (!event.buttons || event.pointerId !== dragging?.id) return;
+    const dx = event.clientX-dragging.left, dy = event.clientY-dragging.top;
+    if (!dragging.moved && Math.hypot(dx,dy) < 5) return;
+    const dims = dimensions();
+    const {w,h,sw,sh} = photoRect(dims,dragging.index);
+    const factor = dims.width/frame.getBoundingClientRect().width;
+    const move = (position,delta,space) => Math.abs(space) < .01 ? position :
+        Math.max(0,Math.min(1,position+delta*factor/space));
+    const x = move(dragging.x,dx,w-sw), y = move(dragging.y,dy,h-sh);
+    if (!dragging.moved) {
+        if (x === dragging.x && y === dragging.y) return;
+        remember();
+        dragging.moved = true;
+        selectPhoto(dragging.index);
+    }
+    Object.assign(photos[dragging.index],{x,y});
+    drawPreview(dims);
+};
+cells.onpointercancel = () => { dragging = null; };
+cells.addEventListener('click', event => {
+    if (dragging?.moved && event.detail) event.stopPropagation();
+    dragging = null;
+}, true);
+for (const id of ['edge','scale','quality','format']) {
+    byId(id).oninput = () => {
+        if (id === 'scale') byId('edge').value = 'percent';
+        updateExport();
+    };
 }
-
-initMerger();
+byId('merger-download-btn').onclick = () => {
+    updateExport();
+    dialog.showModal();
+};
+byId('merger-modal-confirm').onclick = exportCollage;
+window.addEventListener('resize',renderPreview);
+window.addEventListener('hashchange',renderPreview);
+new ResizeObserver(renderPreview).observe(frame.parentElement);
+refresh();

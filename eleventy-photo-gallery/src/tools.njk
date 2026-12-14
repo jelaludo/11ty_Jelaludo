@@ -5,198 +5,119 @@ eleventyNavigation:
   order: 5
 layout: base.njk
 permalink: "/tools/"
-meta_desc: "Inspect image metadata, extract EXIF and GPS data, detect AI-generated images, and merge photos — all in your browser. Nothing leaves your device."
+meta_desc: "Inspect image metadata, read EXIF and AI prompts, compare files and create collages. Images stay in your browser."
 url: https://jelaludo.com
 img: /images/R6G_5313-Enhanced-NR.jpg
 alt: BareBlocks image tools
 cardType: summary
 ---
 
-<main id="main" class="bb-main">
-    <div class="bb-app">
-        <div class="terminal-container">
-            <div class="terminal-header">
-                <div class="terminal-tabs">
-                    <button class="tab-button active" onclick="switchTab('metadata')">Metadata</button>
-                    <button class="tab-button" onclick="switchTab('collage')">Collage</button>
-                </div>
-            </div>
+<main id="main" class="bb-app">
+    <div class="bb-shell">
+        <nav class="bb-tabs" aria-label="Image tools">
+            <a href="#metadata" aria-current="page">Metadata</a>
+            <a href="#collage">Collage</a>
+            <small>Files stay on this device</small>
+        </nav>
 
-            <div class="terminal-content">
-                <!-- Metadata Tab -->
-                <div id="metadata-tab" class="tab-content active">
-                    <div class="upload-zone" id="uploadZone">
-                        <img id="upload-zone-preview" class="upload-zone__preview" alt="">
-                        <div class="upload-icon">[   ]</div>
-                        <div>Click or drag file here to analyze</div>
-                        <div class="info" style="margin-top: 10px; font-size: 11px;">
-                            Supports: JPEG, PNG, TIFF, HEIC<br>
-                            All processing happens in your browser - files never uploaded
+        <section id="metadata-tab" aria-label="Metadata">
+            <input type="file" id="fileInput" accept="image/*,.heic,.tif,.tiff" multiple hidden>
+            <button class="drop" id="uploadZone">
+                <span class="drop-icon" aria-hidden="true"></span>
+                <strong>Inspect image metadata</strong>
+                <span>Drop images here to read camera settings, AI prompts and workflows.</span>
+                <span class="primary">Choose images</span>
+                <small>Select several to compare or export a batch</small>
+            </button>
+            <div class="notice" id="meta-status" role="status"></div>
+            <div id="batch" hidden>
+                <div class="actions">
+                    <button id="change">Change images</button>
+                    <button id="more">Add images</button>
+                    <button id="compare">Compare</button>
+                    <button id="csv">Batch CSV</button>
+                    <button id="batch-json">Batch JSON</button>
+                    <button id="send-all">Collage all</button>
+                    <button id="clear-meta">Clear</button>
+                </div>
+                <div class="strip" id="file-list" aria-label="Files"></div>
+            </div>
+            <div id="output"></div>
+        </section>
+
+        <section id="collage-tab" hidden aria-label="Collage">
+            <input type="file" id="merger-file-input" accept="image/*" multiple hidden>
+            <input type="file" id="replace-input" accept="image/*" hidden>
+            <button class="drop" id="merger-dropzone">
+                <span class="drop-icon stack" aria-hidden="true"></span>
+                <strong>Make a collage</strong>
+                <span>Drop images here to arrange, crop and export a layout.</span>
+                <span class="primary">Choose images</span>
+                <small>JPEG, PNG, WebP and other browser-supported images</small>
+            </button>
+            <div class="notice" id="merger-status" role="status"></div>
+            <div id="history-bar" class="actions" hidden>
+                <button id="merger-add-btn">+ Add images</button>
+                <button id="undo">Undo</button>
+                <button id="redo">Redo</button>
+                <button id="merger-clear-btn">Clear all</button>
+            </div>
+            <div id="merger-loaded" hidden>
+                <div class="studio">
+                    <div class="stage">
+                        <div id="merger-preview">
+                            <canvas id="preview" aria-label="Collage preview"></canvas>
+                            <div id="cells"></div>
+                        </div>
+                        <p id="hint">Drag to crop. Select two photos to swap them.</p>
+                        <div class="actions" id="cell-tools" hidden>
+                            <button id="replace">Replace</button>
+                            <button id="remove">Remove</button>
+                            <button id="reset">Reset crop</button>
+                            <label>Fit <select id="cell-fit"><option value="">Default</option><option>Cover</option><option>Contain</option><option>Fill</option></select></label>
+                            <label>Zoom <input id="zoom" type="range" min="1" max="4" step=".05"></label>
                         </div>
                     </div>
-                    <input type="file" id="fileInput" accept="image/*">
-                    <div id="output"></div>
-                    <div class="parsing-flow-content" id="parsingFlowPanel">
-                        <div class="parsing-flow-grid">
-                            <div class="parsing-flow-phase"><h3><span class="phase-title">Phase 0: Orchestration</span></h3><div class="phase-desc">Entry point: file selected or dropped
-Routes to parser based on container type
-Aggregates results into final report</div></div>
-                            <div class="parsing-flow-phase"><h3><span class="phase-title">Phase 1: File Intake</span></h3><div class="phase-desc">Reads file in browser (File API)
-Validates size and type
-Records basic file info (name, size, mime)</div></div>
-                            <div class="parsing-flow-phase"><h3><span class="phase-title">Phase 2: Container Identification</span></h3><div class="phase-desc">Reads first 8-16 bytes (magic bytes)
-Matches known signatures:
-  PNG: 89 50 4E 47 0D 0A 1A 0A
-  JPEG: FF D8 FF
-  WEBP: RIFF....WEBP
-Returns container type and confidence</div></div>
-                            <div class="parsing-flow-phase"><h3><span class="phase-title">Phase 3: Structural Enumeration</span></h3><div class="phase-desc">PNG: iterate chunks (length, type, data, CRC)
-JPEG: iterate segments (marker, length, payload)
-Classifies pixel vs metadata areas
-Returns chunk/segment list and byte totals</div></div>
-                            <div class="parsing-flow-phase"><h3><span class="phase-title">Phase 4: Declared Metadata</span></h3><div class="phase-desc">Uses exifr for EXIF/IPTC/XMP
-Extracts GPS and camera fields
-Returns structured metadata object</div></div>
-                            <div class="parsing-flow-phase"><h3><span class="phase-title">Phase 5: Opaque Payload Detection</span></h3><div class="phase-desc">PNG text chunks (tEXt, zTXt, iTXt)
-Attempts UTF-8 decode and JSON parse
-Classifies: json, text, or binary
-Returns payload list with sizes and sources</div></div>
-                            <div class="parsing-flow-phase"><h3><span class="phase-title">Phase 6: AI Pattern Recognition</span></h3><div class="phase-desc">Scans payloads for ComfyUI/SD patterns
-Looks for workflow nodes and prompt text
-Returns AI metadata summary</div></div>
-                            <div class="parsing-flow-phase"><h3><span class="phase-title">Phase 7: Anomaly Heuristics</span></h3><div class="phase-desc">Computes non-pixel ratio
-Flags large metadata payloads
-Returns anomaly stats and flags</div></div>
-                            <div class="parsing-flow-phase"><h3><span class="phase-title">Phase 8: Report Assembly</span></h3><div class="phase-desc">Merges: summary, structure, metadata, payloads, ai, anomalies
-Formats for table rendering
-Ready for UI display</div></div>
-                            <div class="parsing-flow-phase"><h3><span class="phase-title">UI Rendering</span></h3><div class="phase-desc">Renders tables and collapsible sections
-Enables copy/export actions
-Everything stays client-side</div></div>
+                    <aside class="panel settings">
+                        <div class="actions"><h2>Layout</h2><select id="family" aria-label="Layout category"></select></div>
+                        <div class="strip" id="merger-strip" aria-label="Layouts"></div>
+                        <label>Canvas <select id="ratio">
+                            <option value="auto">Original layout</option><option>1:1</option><option>4:5</option>
+                            <option>3:2</option><option>16:9</option><option>9:16</option><option value="custom">Custom pixels</option>
+                        </select></label>
+                        <div class="actions" id="custom-size" hidden>
+                            <label>W <input type="number" min="1" max="32767" id="width" value="1920"></label>
+                            <label>H <input type="number" min="1" max="32767" id="height" value="1080"></label>
                         </div>
-                    </div>
+                        <label>Default fit <select id="fit"><option>Cover</option><option>Contain</option><option>Fill</option></select></label>
+                        <details>
+                            <summary>Frame &amp; captions</summary>
+                            <label>Spacing <input type="range" id="spacing" min="0" max="100" value="6"></label>
+                            <label>Radius <input type="range" id="radius" min="0" max="140" value="0"></label>
+                            <label>Background <select id="backdrop"><option>Solid</option><option>Transparent</option><option>Blurred</option></select></label>
+                            <label id="color-row">Frame color <input type="color" id="color" value="#10151d"></label>
+                            <label>Captions <select id="captions"><option>None</option><option>Filename</option><option>Seed</option><option>Model</option></select></label>
+                        </details>
+                    </aside>
                 </div>
-
-                <!-- Image Tools Tab -->
-                <div id="collage-tab" class="tab-content">
-                    <div class="bb-merger">
-                        <!-- EMPTY STATE: drop zone -->
-                        <div class="bb-merger__dropzone" id="merger-dropzone">
-                            <input type="file" id="merger-file-input" accept="image/*" multiple hidden>
-                            <div class="upload-icon">[   ]</div>
-                            <p class="bb-merger__drop-label">Drop images here · or tap to browse</p>
-                            <p class="info">JPEG · PNG · TIFF · HEIC · Stays in your browser</p>
-                        </div>
-
-                        <!-- LOADED STATE: everything else -->
-                        <div class="bb-merger__loaded" id="merger-loaded" hidden>
-
-                            <!-- Live preview -->
-                            <div class="bb-merger__preview" id="merger-preview"></div>
-
-                            <!-- Template strip -->
-                            <div class="bb-merger__strip" id="merger-strip" role="listbox" aria-label="Layout templates"></div>
-
-                            <!-- Add / Clear actions -->
-                            <div class="bb-merger__actions">
-                                <input type="file" id="merger-add-input" accept="image/*" multiple hidden>
-                                <button class="bb-merger__add-btn" id="merger-add-btn">+ Add images</button>
-                                <button class="bb-merger__clear-btn" id="merger-clear-btn">× Clear all</button>
-                            </div>
-
-                            <!-- Advanced options toggle -->
-                            <button class="bb-merger__advanced-toggle" id="merger-advanced-toggle" aria-expanded="false">
-                                <span class="bb-merger__toggle-icon" id="merger-toggle-icon">▾</span>
-                                Advanced options
-                            </button>
-
-                            <!-- Advanced options panel (hidden by default) -->
-                            <div class="bb-merger__advanced" id="merger-advanced" hidden>
-
-                                <!-- Image Fit -->
-                                <div class="bb-merger__control">
-                                    <span class="bb-merger__label">Image Fit</span>
-                                    <div class="bb-merger__pills" id="merger-fit-pills">
-                                        <button class="bb-merger__pill" data-fit="contain">Contain</button>
-                                        <button class="bb-merger__pill active" data-fit="cover">Cover</button>
-                                        <button class="bb-merger__pill" data-fit="fill">Fill</button>
-                                    </div>
-                                </div>
-
-                                <!-- Spacing -->
-                                <div class="bb-merger__control">
-                                    <label for="merger-spacing" class="bb-merger__label">
-                                        Spacing: <span id="merger-spacing-value">6</span>px
-                                    </label>
-                                    <input type="range" id="merger-spacing" class="bb-merger__slider"
-                                           min="0" max="40" value="6">
-                                </div>
-
-                                <!-- Corner Radius -->
-                                <div class="bb-merger__control">
-                                    <label for="merger-radius" class="bb-merger__label">
-                                        Corner Radius: <span id="merger-radius-value">0</span>px
-                                    </label>
-                                    <input type="range" id="merger-radius" class="bb-merger__slider"
-                                           min="0" max="20" value="0">
-                                </div>
-
-                                <!-- Frame Color -->
-                                <div class="bb-merger__control">
-                                    <span class="bb-merger__label">Frame Color</span>
-                                    <div class="bb-merger__color-row">
-                                        <input type="color" id="merger-color" value="#0d1117">
-                                        <input type="text" id="merger-color-text" value="#0d1117"
-                                               maxlength="7" placeholder="#0d1117">
-                                    </div>
-                                </div>
-
-                            </div><!-- /advanced -->
-
-                            <!-- Download button -->
-                            <button class="bb-merger__download" id="merger-download-btn">
-                                ⬇ Download
-                            </button>
-
-                        </div><!-- /loaded -->
-                    </div><!-- /bb-merger -->
-
-                    <!-- Download size modal -->
-                    <div class="bb-merger__modal" id="merger-modal" hidden>
-                        <div class="bb-merger__modal-inner">
-                            <h3 class="bb-merger__modal-title">Output Size</h3>
-                            <div class="bb-merger__modal-info">
-                                <div class="bb-merger__modal-dims" id="merger-modal-dims">—</div>
-                                <div class="bb-merger__modal-size" id="merger-modal-size">~— MB</div>
-                            </div>
-                            <div class="bb-merger__modal-scales" id="merger-modal-scales">
-                                <button class="bb-merger__pill active" data-scale="1.0">100%</button>
-                                <button class="bb-merger__pill" data-scale="0.75">75%</button>
-                                <button class="bb-merger__pill" data-scale="0.5">50%</button>
-                                <button class="bb-merger__pill" data-scale="0.25">25%</button>
-                            </div>
-                            <div class="bb-merger__control">
-                                <label for="merger-custom-scale" class="bb-merger__label">
-                                    Custom: <span id="merger-custom-scale-value">100</span>%
-                                </label>
-                                <input type="range" id="merger-custom-scale" class="bb-merger__slider"
-                                       min="10" max="200" value="100">
-                            </div>
-                            <div class="bb-merger__modal-footer">
-                                <button class="bb-merger__cancel-btn" id="merger-modal-cancel">Cancel</button>
-                                <button class="bb-merger__confirm-btn" id="merger-modal-confirm">Download</button>
-                            </div>
-                        </div>
-                    </div><!-- /modal -->
-
-                </div><!-- /collage-tab -->
+                <div class="export-bar"><span id="count"></span><button id="merger-download-btn" class="primary">Export</button></div>
             </div>
-        </div>
+            <dialog id="merger-modal" aria-labelledby="export-title">
+                <form method="dialog">
+                    <h2 id="export-title">Export collage</h2>
+                    <strong id="merger-modal-dims"></strong>
+                    <label>Long edge <select id="edge"><option value="auto">Auto</option><option value="0">Original</option><option value="1024">1K · 1024</option><option value="2048">2K · 2048</option><option value="4096">4K · 4096</option><option value="percent">Percentage</option></select></label>
+                    <label>Scale <input type="range" id="scale" min="1" max="100" value="100"><output id="percent"></output></label>
+                    <label>Format <select id="format"><option>PNG</option><option>JPEG</option><option>WebP</option></select></label>
+                    <label hidden id="quality-row">Quality <input type="range" id="quality" min="10" max="100" value="92"><output id="quality-val"></output></label>
+                    <p id="export-info" role="status"></p>
+                    <div class="actions"><button id="merger-modal-cancel">Cancel</button><button type="button" class="primary" id="merger-modal-confirm">Download</button></div>
+                </form>
+            </dialog>
+        </section>
     </div>
-
-    <!-- CDN deps (client-side only, loaded per page) -->
-    <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
-    <script src="/js/bareblocks-metadata.js"></script>
-    <script src="/js/bareblocks-merger.js"></script>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+<script src="/js/bareblocks-metadata.js?v=20261214"></script>
+<script src="/js/bareblocks-merger.js?v=20261214"></script>
