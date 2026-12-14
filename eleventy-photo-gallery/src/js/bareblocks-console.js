@@ -1,19 +1,31 @@
 // Render both illustrations at double resolution.
 const compactCamera = window.matchMedia('(max-width: 980px)');
 
-function drawCamera() {
-    const canvas = document.querySelector('#uploadZone canvas');
+const portrait = new Image();
+const photoCanvas = document.querySelector('#uploadZone canvas');
+const aiCanvas = document.getElementById('ai-example');
+const exampleValues = {
+    focal: ['50 mm','85 mm','70 mm','35 mm','24 mm','105 mm'],
+    aperture: ['f/1.4','f/2.8','f/11','f/4','f/5.6','f/8'],
+    seed: ['987344832','404829157','280036014','661079341'],
+    wildcards: ['3','5','2','4']
+};
+const valuePainters = {};
+
+function drawExample(canvas) {
     const compact = compactCamera.matches;
     const ctx = canvas.getContext('2d');
-    const ink = '#061014', teal = '#69e2df', dim = '#327b80', bright = '#b0fbef', orange = '#ffab57';
+    const ink = '#061014', teal = '#69e2df', orange = '#ffab57';
     const tau = Math.PI * 2;
     ctx.setTransform(2,0,0,2,0,0);
     ctx.clearRect(0,0,600,540);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    // Faint columns of sample EXIF bytes behind the camera.
-    const bytes = '4578696600004D4D002A00000008' + '829A000500000001' + '829D000500000001' +
+    // The faint byte columns match the PNG and EXIF examples.
+    const bytes = canvas === aiCanvas
+        ? '89504E470D0A1A0A0000000D49484452000006000000040008020000007445587470726F6D707400776F726B666C6F77'
+        : '4578696600004D4D002A00000008' + '829A000500000001' + '829D000500000001' +
         '882700030000000100C80000' + '9003000200000014' + '920A000500000001';
     ctx.font = '10px Consolas, monospace';
     for (let col=0; col<8; col++) {
@@ -27,9 +39,6 @@ function drawCamera() {
         }
     }
     ctx.globalAlpha = 1;
-    ctx.save();
-    ctx.translate(0,70);
-    ctx.transform(.88, -.14, 0, .96, 307, 199);
 
     function trace(path, color = teal, fill = null, width = 1) {
         const shape = typeof path === 'string' ? new Path2D(path) : path;
@@ -47,6 +56,80 @@ function drawCamera() {
         path.arc(x, y, r, 0, tau);
         trace(path, color, fill, width);
     }
+
+    function field(x, y, label, tag, value) {
+        ctx.font = (compact ? '20px' : '13px')+' Consolas, monospace';
+        ctx.fillStyle = teal;
+        ctx.fillText(label,x,y);
+        if (!compact && tag) {
+            ctx.fillStyle = '#829fa2';
+            ctx.fillText('0x'+tag,x+ctx.measureText(label).width+10,y);
+        }
+        function paint(text, opacity = 1) {
+            ctx.font = (compact ? '25px' : '16px')+' Consolas, monospace';
+            ctx.fillStyle = orange;
+            ctx.globalAlpha = opacity;
+            ctx.fillText(text,x,y+(compact ? 25 : 21));
+            ctx.globalAlpha = 1;
+        }
+        if (exampleValues[value]) {
+            const values = exampleValues[value];
+            valuePainters[value] = (text, opacity) => {
+                ctx.clearRect(x-1,y+4,compact ? 154 : 104,compact ? 28 : 23);
+                paint(text,opacity);
+            };
+            paint(values[0]);
+        } else paint(value);
+    }
+
+    function leader(x, y, route) {
+        const line = 'M'+x+' '+y+' '+route;
+        trace(line, ink, null, compact ? 4 : 2.6);
+        trace(line, '#8cbdbe', null, compact ? 1.8 : .9);
+        ring(x,y,compact ? 5 : 4,orange,ink,1.4);
+        ring(x,y,1,orange,orange);
+    }
+
+    if (canvas === aiCanvas) {
+        ctx.drawImage(portrait,30,90,540,360);
+        leader(160,185,'L94 119 V82 H14');
+        field(14,46,'MODEL',null,'Ideogram 4.6');
+        leader(307,149,'V78 L285 56 H218');
+        field(218,21,'DIMENSIONS',null,'1536 × 1024');
+        leader(426,174,'L483 117 V82 H586');
+        field(480,46,'STEPS',null,'12');
+        leader(165,303,'L86 382 V429 H14');
+        field(14,452,'WILDCARDS',null,'wildcards');
+        field(14,502,'SAMPLER',null,'Euler');
+        leader(283,346,'V424 L242 465 H203');
+        field(203,487,'SEED',null,'seed');
+        leader(413,324,'L520 431 H586');
+        field(455,456,'FILE SIZE',null,'1.37 MB');
+        return;
+    }
+
+    drawCamera(ctx,trace,ring);
+    leader(144,168,'L100 124 V82 H14');
+    field(14,46,'EXPOSURE','829A','1/500 s');
+    leader(284,123,'V76 L264 56 H185');
+    field(185,21,'CAPTURED','9003','2026:04:27 16:38:12');
+    leader(421,129,'L468 82 H586');
+    field(476,46,'ISO','8827','200');
+    leader(151,326,'L89 388 V429 H14');
+    field(14,452,'GPS LAT','0002','35.6812° N');
+    field(14,502,'GPS LON','0004','139.7671° E');
+    leader(278,334,'V423 L236 465 H203');
+    field(203,487,'FOCAL LENGTH','920A','focal');
+    leader(438,335,'L534 431 H586');
+    field(455,456,'APERTURE','829D','aperture');
+}
+
+function drawCamera(ctx, trace, ring) {
+    const ink = '#061014', teal = '#69e2df', dim = '#327b80', bright = '#b0fbef', orange = '#ffab57';
+    const tau = Math.PI * 2;
+    ctx.save();
+    ctx.translate(0,70);
+    ctx.transform(.88, -.14, 0, .96, 307, 199);
 
     function dots(x, y, w, h, step, color) {
         ctx.fillStyle = color;
@@ -146,41 +229,6 @@ function drawCamera() {
     trace('M-45 -48 A66 66 0 0 1 34 -56 M44 49 A66 66 0 0 1 -19 63',bright,null,2);
     trace('M-6 0 H6 M0 -6 V6',orange);
     ctx.restore();
-
-    function field(x, y, label, tag, value) {
-        ctx.font = (compact ? '20px' : '13px')+' Consolas, monospace';
-        ctx.fillStyle = teal;
-        ctx.fillText(label,x,y);
-        if (!compact) {
-            ctx.fillStyle = '#829fa2';
-            ctx.fillText('0x'+tag,x+ctx.measureText(label).width+10,y);
-        }
-        ctx.font = (compact ? '25px' : '16px')+' Consolas, monospace';
-        ctx.fillStyle = orange;
-        ctx.fillText(value,x,y+(compact ? 25 : 21));
-    }
-
-    function leader(x, y, route) {
-        const line = 'M'+x+' '+y+' '+route;
-        trace(line, ink, null, compact ? 4 : 2.6);
-        trace(line, '#8cbdbe', null, compact ? 1.8 : .9);
-        ring(x,y,compact ? 5 : 4,orange,ink,1.4);
-        ring(x,y,1,orange,orange);
-    }
-
-    leader(144,168,'L100 124 V82 H14');
-    field(14,46,'EXPOSURE','829A','1/500 s');
-    leader(284,123,'V76 L264 56 H185');
-    field(185,21,'CAPTURED','9003','2026:04:27 16:38:12');
-    leader(421,129,'L468 82 H586');
-    field(476,46,'ISO','8827','200');
-    leader(151,326,'L89 388 V429 H14');
-    field(14,452,'GPS LAT','0002','35.6812° N');
-    field(14,502,'GPS LON','0004','139.7671° E');
-    leader(278,334,'V423 L236 465 H203');
-    field(203,487,'FOCAL LENGTH','920A','50 mm');
-    leader(438,335,'L534 431 H586');
-    field(455,456,'APERTURE','829D','f/2.8');
 }
 
 // Three instant prints, each drawn in its own local coordinates.
@@ -301,8 +349,89 @@ function drawPrints(canvas) {
     ctx.restore();
 }
 
-compactCamera.addEventListener('change',drawCamera);
-drawCamera();
+const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+const photoButton = byId('show-photo');
+const aiButton = byId('show-ai');
+const playButton = byId('toggle-examples');
+let playing = !motionPreference.matches;
+let visible = false;
+let step = 0;
+let timer;
+let fadeFrame;
+
+// Only repaint the changing number during its brief fade.
+function changeValue(key) {
+    const values = exampleValues[key];
+    const previous = values.shift();
+    values.push(previous);
+    const start = performance.now();
+    function fade(now) {
+        const progress = Math.max(0,Math.min(1,(now-start)/900));
+        valuePainters[key](progress < .5 ? previous : values[0], Math.abs(Math.cos(progress*Math.PI)));
+        if (progress < 1) fadeFrame = requestAnimationFrame(fade);
+    }
+    fadeFrame = requestAnimationFrame(fade);
+}
+
+function showExample(ai) {
+    step = 0;
+    photoButton.setAttribute('aria-pressed', !ai);
+    aiButton.setAttribute('aria-pressed', ai);
+    photoCanvas.classList.toggle('inactive', ai);
+    aiCanvas.classList.toggle('inactive', !ai);
+}
+
+function advanceExample() {
+    const ai = !aiCanvas.classList.contains('inactive');
+    if (step === 2) showExample(!ai);
+    else {
+        const fields = ai ? ['seed','wildcards'] : ['focal','aperture'];
+        changeValue(fields[step++]);
+    }
+}
+
+function scheduleExamples() {
+    clearInterval(timer);
+    if (playing && visible && !document.hidden && portrait.naturalWidth) {
+        timer = setInterval(advanceExample, 4000);
+    }
+}
+
+function setPlaying(enabled) {
+    playing = enabled;
+    playButton.textContent = enabled ? 'Ⅱ' : '▶';
+    playButton.title = enabled ? 'Pause examples' : 'Play examples';
+    playButton.setAttribute('aria-label',playButton.title);
+    scheduleExamples();
+}
+
+function renderExamples() {
+    cancelAnimationFrame(fadeFrame);
+    drawExample(photoCanvas);
+    if (portrait.naturalWidth) drawExample(aiCanvas);
+}
+
+photoButton.onclick = aiButton.onclick = event => {
+    showExample(event.currentTarget === aiButton);
+    setPlaying(false);
+};
+playButton.onclick = () => setPlaying(!playing);
+motionPreference.addEventListener('change', () => setPlaying(!motionPreference.matches));
+compactCamera.addEventListener('change', renderExamples);
+document.addEventListener('visibilitychange',scheduleExamples);
+new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    scheduleExamples();
+}).observe(byId('uploadZone'));
+
+renderExamples();
+portrait.onload = () => {
+    drawExample(aiCanvas);
+    byId('example-controls').hidden = false;
+    setPlaying(playing);
+};
+portrait.src = '/photos/bareblocks-portrait.webp';
+
 drawPrints(document.querySelector('#merger-dropzone canvas'));
 
 function updateFileCount() {

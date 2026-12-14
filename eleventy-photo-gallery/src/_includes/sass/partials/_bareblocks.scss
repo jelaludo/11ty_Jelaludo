@@ -217,6 +217,37 @@ body:has(.bb-app) {
         &::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse, transparent 32%, $ink 75%); }
         canvas { display: block; width: 100%; height: auto; position: relative; }
     }
+    .metadata-examples {
+        position: relative;
+        .plot canvas { transition: opacity 1.4s ease-in-out; }
+        .plot .inactive { opacity: 0; }
+        #ai-example { position: absolute; inset: 0; mix-blend-mode: screen; }
+        #uploadZone[hidden] + #example-controls { display: none; }
+        @media (prefers-reduced-motion: reduce) {
+            .plot canvas { transition: none; }
+        }
+    }
+    #example-controls {
+        display: flex;
+        position: absolute;
+        left: 7%;
+        bottom: 22px;
+        align-items: center;
+        color: $muted;
+        text-transform: uppercase;
+        font-size: 11px;
+        letter-spacing: .08em;
+        span { margin-right: 12px; }
+        button {
+            border: 0;
+            background: none;
+            color: $muted;
+            min-width: 44px;
+            padding: 6px 9px;
+            &:hover, &[aria-pressed=true] { color: $cyan; }
+            &[aria-pressed=true] { box-shadow: inset 0 -1px $cyan; }
+        }
+    }
     .dragging { outline: 2px dashed $cyan; }
     .notice:not(:empty) { padding: 8px 0; color: $amber; }
     .strip {
@@ -397,6 +428,13 @@ body:has(.bb-app) {
             min-height: clamp(420px, 100svh - 168px, 790px);
             &::before { inset: 12px 12px auto; }
             &::after { inset: auto 12px 12px; }
+        }
+        #uploadZone { padding-bottom: 74px; }
+        #example-controls {
+            width: max-content;
+            left: 50%;
+            transform: translateX(-50%);
+            bottom: 16px;
         }
         .command {
             grid-row: 2;
