@@ -1,54 +1,249 @@
-// Static elevation plot on the empty workspace. Split the mesh into tiles for Collage.
-function drawTerrain(canvas, split) {
+// Both illustrations use a 600 × 400 drawing surface at double resolution.
+function drawCamera(canvas) {
     const ctx = canvas.getContext('2d');
+    const ink = '#061014', teal = '#69e2df', dim = '#327b80', bright = '#b0fbef', orange = '#ffab57';
+    const tau = Math.PI * 2;
     ctx.scale(2, 2);
-    function height(x, y) {
-        const peak = (a, b, w, h) => Math.exp(-(((x-a)/w)**2 + ((y-b)/h)**2));
-        const ridge = .83 * peak(-.15, -.15, .35, .44) + .58 * peak(.44, -.42, .28, .34)
-            + .44 * peak(-.57, .35, .35, .3) + .35 * peak(.36, .32, .32, .35);
-        const noise = Math.sin(15*x+4*y) * Math.cos(12*y) + .5*Math.sin(21*x-19*y)
-            + .3*Math.cos(38*x+24*y) + .18*Math.sin(60*x-37*y);
-        return Math.min(1, (1-Math.max(Math.abs(x),Math.abs(y)))*5) * ridge * (1+.16*noise);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.transform(.88, -.14, 0, .96, 307, 199);
+
+    function trace(path, color = teal, fill = null, width = 1) {
+        const shape = typeof path === 'string' ? new Path2D(path) : path;
+        if (fill) {
+            ctx.fillStyle = fill;
+            ctx.fill(shape);
+        }
+        ctx.lineWidth = width;
+        ctx.strokeStyle = color;
+        ctx.stroke(shape);
     }
-    const columns = 144, rows = 100;
-    const surface = x => split ? .91*x + (x < 0 ? -.09 : .09) : x;
-    let summit;
-    for (let j = 0; j <= rows; j++) {
-        const y = 2*j/rows - 1;
-        if (split && j === rows/2) continue;
-        for (let i = 0; i <= columns; i++) {
-            if (split && i === columns/2) continue;
-            const x = 2*i/columns - 1;
-            const z = height(x,y);
-            const u = 300 + surface(x)*187 - surface(y)*87;
-            const v = 245 + surface(x)*41 + surface(y)*74 - z*177;
-            if (!summit || z > summit.z) summit = {u,v,z};
-            const edge = i === 0 || i === columns || j === 0 || j === rows;
-            const size = edge || z > .2 ? 1.45 : 1;
-            ctx.fillStyle = z > .62 ? '#b4ffef' : '#56e1de';
-            ctx.globalAlpha = edge ? .8 : (i%8 === 0 || j%10 === 0 ? .4 : .17) + z*.83;
-            ctx.fillRect(u,v,size,size);
+
+    function ring(x, y, r, color = teal, fill = null, width = 1) {
+        const path = new Path2D();
+        path.arc(x, y, r, 0, tau);
+        trace(path, color, fill, width);
+    }
+
+    function dots(x, y, w, h, step, color) {
+        ctx.fillStyle = color;
+        for (let j = 0; j < h; j += step) {
+            for (let i = 0; i < w; i += step) ctx.fillRect(x+i, y+j, 1.45, 1.45);
         }
     }
-    const {u,v} = summit;
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = '#f8b266';
-    ctx.beginPath();
-    ctx.moveTo(u-7,v);
-    ctx.lineTo(u+7,v);
-    ctx.moveTo(u,v-7);
-    ctx.lineTo(u,v+7);
-    ctx.stroke();
-    ctx.globalAlpha = .6;
-    ctx.setLineDash([2,4]);
-    ctx.beginPath();
-    ctx.moveTo(u,v+10);
-    ctx.lineTo(u,v+summit.z*177);
-    ctx.stroke();
+
+    // Project the same outline along the optical axis to form the side and top faces.
+    function shell(path, depth, steps) {
+        const shape = new Path2D(path);
+        for (let i = steps; i >= 0; i--) {
+            ctx.save();
+            ctx.translate(-.59*depth*i/steps, -.32*depth*i/steps);
+            trace(shape, i === steps || !i ? teal : dim, ink, i === steps || !i ? 1.5 : .65);
+            ctx.restore();
+        }
+    }
+
+    function dial(x, y, radius, height) {
+        ctx.save();
+        ctx.translate(x,y);
+        ctx.transform(1, 0, .59, .32, 0, 0);
+        for (let i = 0; i <= height; i += 3) {
+            ring(i*.59/.32, -i/.32, radius, i ? dim : teal, ink);
+        }
+        ctx.translate(height*.59/.32, -height/.32);
+        ring(0,0,radius,bright,ink,1.6);
+        ring(0,0,radius-5,dim);
+        ring(0,0,radius*.48,teal);
+        for (let i=0; i<24; i++) {
+            ctx.rotate(tau/24);
+            trace('M0 '+(radius-10)+' V'+(radius-6), i%6 ? teal : orange,null,2);
+        }
+        ctx.restore();
+    }
+
+    shell('M-200 -99 H200 Q218 -99 218 -81 V100 Q218 118 200 118 H-200 Q-218 118 -218 100 V-81 Q-218 -99 -200 -99Z', 94, 12);
+    trace('M-218 -62 H218 M-218 -57 H218 M-218 101 H218 M-218 107 H218 M-209 -94 H207',dim);
+    dots(-211,-50,420,146,5,'#33666b');
+    trace('M-218 -62 L-273 -92 M-218 101 L-273 71 M-218 107 L-273 77 M-201 -99 L-256 -129 M200 -99 L145 -129',teal);
+    dial(130,-114,32,12);
+    dial(-185,-117,34,15);
+    dial(-125,-109,17,9);
+    shell('M-63 -65 L-35 -135 Q-31 -144 -21 -144 H62 Q73 -144 77 -135 L107 -65Z', 78, 9);
+    trace('M-54 -71 L-27 -134 H69 L98 -71 M-35 -135 L-81 -160 M-21 -144 L-67 -169 M62 -144 L16 -169',dim);
+    trace('M-22 -144 L-45 -156 V-162 L5 -162 L28 -150 V-144Z',teal,ink);
+    trace('M-45 -162 L-22 -150 H28 M-22 -150 V-144 M-35 -162 L-14 -151 M-5 -162 L16 -151',dim);
+    trace('M-5 -115 H45 M-9 -109 H49 M-13 -103 H53',teal);
+    shell('M-192 -71 H-144 Q-119 -71 -119 -42 V101 Q-119 115 -139 115 H-191 Q-215 115 -215 89 V-44 Q-215 -71 -192 -71Z',36,7);
+    trace('M-211 -35 Q-211 -65 -188 -65 H-145 Q-124 -65 -124 -40 V95 Q-124 109 -144 109 H-191 Q-211 109 -211 86Z',dim);
+    dots(-204,-39,78,138,4,'#51a8aa');
+    trace('M-200 -60 H-152 L-142 -52 H-190Z',orange);
+    ring(-102,-31,10,teal,ink);
+    ring(-102,-31,5,orange);
+    ring(159,-81,9,teal,ink);
+    ring(159,-81,5,dim);
+    trace('M-235 -55 h-13 v15 h13Z M218 -77 h13 v13 h-13Z',teal,ink);
+
+    // Concentric barrel sections and knurled focus rings.
+    ctx.translate(22,13);
+    function barrel(start, end, radius, grooves, color = teal) {
+        const x = (end-start)*.59, y = (end-start)*.32;
+        ring(0,0,radius,color,ink,1.5);
+        for (let i=0; i<grooves; i++) {
+            const angle = 2.05 + i*Math.PI/grooves;
+            const u = Math.cos(angle)*radius, v = Math.sin(angle)*radius;
+            const path = new Path2D();
+            path.moveTo(u,v);
+            path.lineTo(u+x,v+y);
+            trace(path,i%5 ? dim : color,null,i%5 ? .7 : 1.15);
+        }
+        ctx.translate(x,y);
+        ring(0,0,radius,color,ink,1.3);
+    }
+    barrel(0,12,115,46);
+    barrel(12,35,110,44);
+    barrel(35,41,111,36,orange);
+    barrel(41,81,105,98);
+    barrel(81,95,105,16);
+    barrel(95,149,109,120);
+    barrel(149,160,107,38);
+    barrel(160,172,110,40,bright);
+    for (const r of [106,101,89,85,82,78,73]) ring(0,0,r,r===85 ? teal : dim);
+    for (let i=0; i<120; i++) {
+        ctx.rotate(tau/120);
+        trace(i%5 ? 'M0 -97 V-95' : 'M0 -99 V-93',i%15 ? teal : orange,null,1.35);
+    }
+    ring(0,0,69,bright,'#081c21');
+    for (let i=0; i<9; i++) {
+        ctx.rotate(tau/9);
+        trace('M-11 -30 Q33 -32 63 28',teal);
+        trace('M-1 -34 Q37 -34 64 24 M10 -37 Q40 -36 65 20',dim,null,.7);
+    }
+    ring(0,0,30,orange,ink,1.5);
+    ring(0,0,24,dim);
+    trace('M-45 -48 A66 66 0 0 1 34 -56 M44 49 A66 66 0 0 1 -19 63',bright,null,2);
+    trace('M-6 0 H6 M0 -6 V6',orange);
 }
 
-drawTerrain(document.querySelector('#uploadZone canvas'), false);
-drawTerrain(document.querySelector('#merger-dropzone canvas'), true);
+// Three instant prints, each drawn in its own local coordinates.
+function drawPrints(canvas) {
+    const ctx = canvas.getContext('2d');
+    const ink = '#061014', teal = '#69e2df', dim = '#327b80', bright = '#b0fbef', orange = '#ffab57';
+    ctx.scale(2,2);
+    ctx.lineJoin = 'round';
+
+    function frame(x,y,tilt,scale) {
+        ctx.save();
+        ctx.translate(x,y);
+        ctx.rotate(tilt);
+        ctx.scale(scale,scale);
+        ctx.translate(-110,-126);
+        ctx.fillStyle = ink;
+        ctx.strokeStyle = teal;
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(0,0,220,252);
+        ctx.strokeRect(0,0,220,252);
+        ctx.lineWidth = .8;
+        ctx.strokeStyle = dim;
+        ctx.strokeRect(4,4,212,244);
+        ctx.strokeRect(12,12,196,196);
+        ctx.fillStyle = teal;
+        for (let j=0;j<3;j++) {
+            for (let i=0;i<8;i++) ctx.fillRect(15+i*4,222+j*4,1.5,1.5);
+        }
+        ctx.strokeStyle = orange;
+        ctx.strokeRect(180,222,12,8);
+        ctx.strokeRect(196,222,7,8);
+        ctx.beginPath();
+        ctx.rect(12,12,196,196);
+        ctx.clip();
+        ctx.strokeStyle = teal;
+        for (let y=17;y<208;y+=5) {
+            ctx.fillStyle = 'rgba(97,220,217,'+(.09+y/630)+')';
+            for (let x=17;x<208;x+=5) ctx.fillRect(x,y,1.25,1.25);
+        }
+    }
+
+    function line(data, color = teal, width = 1, fill = null) {
+        const path = new Path2D(data);
+        if (fill) {
+            ctx.fillStyle = fill;
+            ctx.fill(path);
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.stroke(path);
+    }
+
+    function sun(x,y,r) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x,y,r,0,2*Math.PI);
+        ctx.clip();
+        ctx.fillStyle = orange;
+        for (let i=-r;i<r;i+=3) ctx.fillRect(x-r,y+i,2*r,1.4-i/r*.65);
+        ctx.restore();
+    }
+
+    // Skyline
+    frame(166,181,-.26,1.02);
+    sun(49,70,24);
+    line('M101 118 V38 M104 63 H98 M106 69 H96',orange,1.4);
+    for (const [x,y,w] of [[9,139,29],[33,104,25],[52,122,32],[90,85,22],[83,94,36],[114,136,45],[68,158,25],[16,181,38]]) {
+        ctx.fillStyle = ink;
+        ctx.fillRect(x,y,w,209-y);
+        ctx.strokeStyle = teal;
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(x,y,w,209-y);
+        for (let i=x+4;i<x+w-2;i+=5) {
+            for (let j=y+5;j<208;j+=7) {
+                ctx.fillStyle = (i*7+j)%9 < 2 ? orange : dim;
+                ctx.fillRect(i,j,2,3);
+            }
+        }
+    }
+    ctx.restore();
+
+    // Palm fronds over a beach
+    frame(435,178,.27,1.02);
+    line('M10 153 H211 M18 166 Q82 155 156 160 T206 166 M90 202 Q134 168 211 176',teal);
+    line('M142 206 Q165 143 138 77 Q172 133 155 208Z',teal,1.3,ink);
+    for (let i=0;i<12;i++) line('M153 '+(132+i*6)+' l9 4',dim);
+    ctx.translate(138,78);
+    for (const [angle,length] of [[-2.4,45],[-1.2,45],[-.4,68],[.12,72],[.78,49],[1.93,56],[2.72,67],[3.37,67]]) {
+        ctx.save();
+        ctx.rotate(angle);
+        ctx.scale(length/65,length/65);
+        line('M0 0 Q32 -23 65 6',teal,1.6);
+        for (let i=1;i<=15;i++) {
+            const x = i*4, y = -.7*x+.012*x*x;
+            line('M'+x+' '+y+' l8 -6 M'+x+' '+y+' l5 '+(4+12*Math.sin(i/5)),teal,1.1);
+        }
+        ctx.restore();
+    }
+    ctx.restore();
+
+    // A torii at sunset
+    frame(297,220,-.048,1.16);
+    sun(110,109,61);
+    line('M12 148 H208 M12 152 H208',teal);
+    for (let y=155;y<208;y+=4) {
+        for (let x=12+(y%7);x<208;x+=23) {
+            const glint = Math.abs(x-100) < (210-y)*.59;
+            ctx.fillStyle = glint ? orange : dim;
+            ctx.fillRect(x,y,5+(x*y%16),1.3);
+        }
+    }
+    line('M21 51 q6 -2 11 4 q1 -6 9 -8 M41 36 q4 0 7 4 q2 -5 7 -5 M161 54 q7 -2 11 4 q3 -6 10 -7',bright,1.25);
+    line('M34 80 Q110 95 186 80 L179 89 Q110 102 41 89Z',bright,1.6,ink);
+    line('M46 90 Q110 103 174 90 L170 96 Q110 107 50 96Z',teal,1.2,ink);
+    line('M67 99 L59 159 H70 L77 100Z M143 100 L150 159 H161 L153 99Z M106 101 V115 H114 V101Z',bright,1.35,ink);
+    line('M45 111 H175 V117 H45Z M56 153 H73 V160 H56Z M147 153 H164 V160 H147Z',teal,1.3,ink);
+    line('M62 165 L58 191 M69 165 L67 181 M153 166 L156 192 M159 165 L162 186',teal,1);
+    ctx.restore();
+}
+
+drawCamera(document.querySelector('#uploadZone canvas'));
+drawPrints(document.querySelector('#merger-dropzone canvas'));
 
 function updateFileCount() {
     const count = byId('metadata-tab').hidden ? photos.length : records.length;

@@ -4,7 +4,7 @@ $text: #d2e2e4;
 $muted: #91aaae;
 $line: #284047;
 $cyan: #7ae8e6;
-$amber: #f3b669;
+$amber: #ffab57;
 $mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
 
 @mixin bounds {
@@ -243,6 +243,12 @@ body:has(.bb-app) {
         img { width: 64px; height: 64px; object-fit: contain; background: $ink; }
         p { margin-top: 6px; font-size: 13px; }
     }
+    .key-result, dialog strong, dialog output, #ratio, #edge, #width, #height { color: $amber; }
+    .detail-result, .studio select, dialog select { color: $cyan; }
+    .primary:hover:enabled .key-result { color: inherit; }
+    .summary span { white-space: nowrap; }
+    .settings label .key-result { min-width: 6ch; text-align: right; }
+    .settings input[type=range] { margin-left: auto; }
     .report-grid, .studio { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr); gap: 12px; align-items: start; }
     .panel, dialog {
         background: $panel;
@@ -344,7 +350,7 @@ body:has(.bb-app) {
         color: inherit;
         margin: auto;
         &::backdrop { background: #010506dc; }
-        strong { display: block; color: $cyan; font-size: 1.4rem; }
+        strong { display: block; font-size: 1.4rem; }
         label, .actions { margin-top: 14px; }
         .actions { justify-content: end; }
     }

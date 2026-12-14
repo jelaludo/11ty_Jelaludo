@@ -1134,12 +1134,18 @@ function drawPreview(dims) {
     photos.forEach((photo,i)=>paintPhoto(ctx,dims,i,photo.thumb));
 }
 
+function showAdjustment(id) {
+    const value = byId(id).value;
+    byId(id+'-val').textContent = id === 'zoom' ? Math.round(value*100)+'%' : value+' px';
+}
+
 function selectPhoto(index) {
     selection = index;
     byId('cell-tools').hidden = index < 0;
     const item = photos[index];
     if (item) {
         byId('zoom').value = item.zoom;
+        showAdjustment('zoom');
         byId('cell-fit').value = item.fit;
     }
     byId('hint').textContent = item ? 'Photo ' + (index+1) + ' · Select another to swap, or tap again to deselect.' :
@@ -1191,13 +1197,15 @@ function refresh() {
     byId('merger-dropzone').hidden = !!photos.length;
     byId('custom-size').hidden = byId('ratio').value !== 'custom';
     byId('color-row').hidden = byId('backdrop').value === 'Transparent';
-    byId('count').textContent = photos.length + (photos.length === 1 ? ' image' : ' images');
+    byId('count').replaceChildren(dom('span',photos.length,'key-result'), photos.length === 1 ? ' image' : ' images');
     selectPhoto(-1);
     if (!photos.length) {
         byId('cells').replaceChildren();
         preview.width = 1;
         return;
     }
+    showAdjustment('spacing');
+    showAdjustment('radius');
     const choices = available();
     if (!choices.some(t=>t.id===layoutId)) {
         const fallback = photos.length === 1 ? 'grid-1col' : 'grid-4col';
@@ -1249,7 +1257,7 @@ function updateExport() {
     const size = scaledSize(dims);
     byId('edge').options[0].text = dims.width*dims.height > 16777216 ? 'Auto · 4K' : 'Auto · Original';
     const label = size.width+' × '+size.height;
-    byId('merger-download-btn').textContent = 'Export · '+label;
+    byId('export-dims').textContent = label;
     byId('merger-modal-dims').textContent = label+' px';
     byId('percent').textContent = Math.round(size.scale*100)+'%';
     if (byId('edge').value !== 'percent') byId('scale').value = size.scale*100;
@@ -1344,6 +1352,7 @@ for (const id of [...settings, 'cell-fit','zoom']) {
         before = null;
         if (id === 'cell-fit') photos[selection].fit = control.value;
         if (id === 'zoom') photos[selection].zoom = +control.value;
+        if (['spacing','radius','zoom'].includes(id)) showAdjustment(id);
         byId('custom-size').hidden = byId('ratio').value !== 'custom';
         byId('color-row').hidden = byId('backdrop').value === 'Transparent';
         renderPreview();

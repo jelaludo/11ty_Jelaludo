@@ -2456,7 +2456,7 @@ body:has(.bb-app) footer.top-nav {
   display: none !important;
 }
 .bb-app :focus-visible {
-  outline: 2px solid #f3b669;
+  outline: 2px solid #ffab57;
   outline-offset: 2px;
 }
 .bb-app * {
@@ -2546,7 +2546,7 @@ body:has(.bb-app) footer.top-nav {
   height: 10px;
   width: 23px;
   margin-right: 10px;
-  background: repeating-linear-gradient(115deg, #f3b669 0 2px, transparent 2px 5px);
+  background: repeating-linear-gradient(115deg, #ffab57 0 2px, transparent 2px 5px);
 }
 .bb-app .bb-status kbd {
   padding: 2px 5px;
@@ -2606,7 +2606,7 @@ body:has(.bb-app) footer.top-nav {
 }
 .bb-app #clear-meta, .bb-app #merger-clear-btn {
   margin-left: auto;
-  color: #f3b669;
+  color: #ffab57;
 }
 .bb-app .drop, .bb-app .drop:hover:enabled {
   display: grid;
@@ -2662,7 +2662,7 @@ body:has(.bb-app) footer.top-nav {
   display: inline-block;
   width: 0.4em;
   height: 0.85em;
-  background: #f3b669;
+  background: #ffab57;
   margin-left: 0.21em;
   vertical-align: -0.06em;
 }
@@ -2711,7 +2711,7 @@ body:has(.bb-app) footer.top-nav {
 }
 .bb-app .notice:not(:empty) {
   padding: 8px 0;
-  color: #f3b669;
+  color: #ffab57;
 }
 .bb-app .strip {
   display: flex;
@@ -2744,6 +2744,25 @@ body:has(.bb-app) footer.top-nav {
 .bb-app .summary p {
   margin-top: 6px;
   font-size: 13px;
+}
+.bb-app .key-result, .bb-app dialog strong, .bb-app dialog output, .bb-app #ratio, .bb-app #edge, .bb-app #width, .bb-app #height {
+  color: #ffab57;
+}
+.bb-app .detail-result, .bb-app .studio select, .bb-app dialog select {
+  color: #7ae8e6;
+}
+.bb-app .primary:hover:enabled .key-result {
+  color: inherit;
+}
+.bb-app .summary span {
+  white-space: nowrap;
+}
+.bb-app .settings label .key-result {
+  min-width: 6ch;
+  text-align: right;
+}
+.bb-app .settings input[type=range] {
+  margin-left: auto;
 }
 .bb-app .report-grid, .bb-app .studio {
   display: grid;
@@ -2818,7 +2837,7 @@ body:has(.bb-app) footer.top-nav {
   height: 18px;
 }
 .bb-app .structure span:nth-child(even) {
-  background: #f3b669;
+  background: #ffab57;
 }
 .bb-app .comparison {
   overflow: auto;
@@ -2893,7 +2912,7 @@ body:has(.bb-app) footer.top-nav {
   cursor: grab;
 }
 .bb-app #cells button:focus-visible, .bb-app #cells button[aria-pressed=true] {
-  outline: 3px solid #f3b669;
+  outline: 3px solid #ffab57;
   outline-offset: -4px;
 }
 .bb-app #cells button:active {
@@ -2964,7 +2983,6 @@ body:has(.bb-app) footer.top-nav {
 }
 .bb-app dialog strong {
   display: block;
-  color: #7ae8e6;
   font-size: 1.4rem;
 }
 .bb-app dialog label, .bb-app dialog .actions {

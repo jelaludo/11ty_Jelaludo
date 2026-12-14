@@ -407,9 +407,21 @@ function copyButton(label, text) {
     return button;
 }
 
+const mainResults = new Set(['Dimensions','Size','Generation size','Model','Camera','Lens']);
+const detailResults = new Set(['Format','Ratio','Megapixels','Image seed','Steps','Sampler','Scheduler','Focal length','Aperture','Shutter','ISO']);
+
+function resultValue(tag, key, value) {
+    const result = dom(tag,value);
+    if (value !== '—') {
+        if (mainResults.has(key)) result.className = 'key-result';
+        if (detailResults.has(key)) result.className = 'detail-result';
+    }
+    return result;
+}
+
 function properties(data) {
     const list = dom('dl');
-    for (const [key,value] of cleanRows(data)) list.append(dom('dt',key),dom('dd',value));
+    for (const [key,value] of cleanRows(data)) list.append(dom('dt',key),resultValue('dd',key,value));
     return list;
 }
 
@@ -432,7 +444,7 @@ function comparison() {
         const values = reports.map(row => row[key] ?? '—');
         const tr = table.insertRow();
         if (new Set(values).size > 1) tr.className = 'different';
-        tr.append(dom('th',key), ...values.map(v => dom('td',v)));
+        tr.append(dom('th',key), ...values.map(v => resultValue('td',key,v)));
     }
     const scroller = dom('div',null,'comparison');
     scroller.tabIndex = 0;
@@ -531,8 +543,13 @@ function displayMetadata(item) {
     photo.onerror = () => photo.hidden = true;
     const headline = dom('div');
     const fields = imageFields(item);
-    headline.append(dom('h1',item.name),dom('p',[fields.Format,fields.Dimensions,fields.Ratio,
-        fields.Megapixels && fields.Megapixels+' MP',fields.Size].filter(Boolean).join('  ·  ')));
+    const stats = dom('p');
+    for (const key of ['Format','Dimensions','Ratio','Megapixels','Size']) {
+        if (!fields[key]) continue;
+        if (stats.childElementCount) stats.append(' · ');
+        stats.append(resultValue('span',key,key === 'Megapixels' ? fields[key]+' MP' : fields[key]));
+    }
+    headline.append(dom('h1',item.name),stats);
     top.append(photo,headline);
     output.replaceChildren(top);
     for (const [i,button] of [...byId('file-list').children].entries()) button.setAttribute('aria-pressed',records[i] === item);

@@ -75,7 +75,7 @@ cardType: summary
                             <button id="remove">Remove</button>
                             <button id="reset">Reset crop</button>
                             <label>Fit <select id="cell-fit"><option value="">Default</option><option>Cover</option><option>Contain</option><option>Fill</option></select></label>
-                            <label>Zoom <input id="zoom" type="range" min="1" max="4" step=".05"></label>
+                            <label>Zoom <input id="zoom" type="range" min="1" max="4" step=".05"><span id="zoom-val" class="key-result"></span></label>
                         </div>
                     </div>
                     <aside class="panel settings">
@@ -92,15 +92,15 @@ cardType: summary
                         <label>Default fit <select id="fit"><option>Cover</option><option>Contain</option><option>Fill</option></select></label>
                         <details>
                             <summary>Frame &amp; captions</summary>
-                            <label>Spacing <input type="range" id="spacing" min="0" max="100" value="6"></label>
-                            <label>Radius <input type="range" id="radius" min="0" max="140" value="0"></label>
+                            <label>Spacing <input type="range" id="spacing" min="0" max="100" value="6"><span id="spacing-val" class="key-result"></span></label>
+                            <label>Radius <input type="range" id="radius" min="0" max="140" value="0"><span id="radius-val" class="key-result"></span></label>
                             <label>Background <select id="backdrop"><option>Solid</option><option>Transparent</option><option>Blurred</option></select></label>
                             <label id="color-row">Frame color <input type="color" id="color" value="#10151d"></label>
                             <label>Captions <select id="captions"><option>None</option><option>Filename</option><option>Seed</option><option>Model</option></select></label>
                         </details>
                     </aside>
                 </div>
-                <div class="export-bar"><span id="count"></span><button id="merger-download-btn" class="primary">Export</button></div>
+                <div class="export-bar"><span id="count"></span><button id="merger-download-btn" class="primary">Export · <span id="export-dims" class="key-result"></span></button></div>
             </div>
             <dialog id="merger-modal" aria-labelledby="export-title">
                 <form method="dialog">
@@ -124,6 +124,6 @@ cardType: summary
 </main>
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
-<script src="/js/bareblocks-metadata.js?v=20261214"></script>
-<script src="/js/bareblocks-merger.js?v=20261214"></script>
-<script src="/js/bareblocks-console.js?v=1"></script>
+<script src="/js/bareblocks-metadata.js?v=20261214b"></script>
+<script src="/js/bareblocks-merger.js?v=20261214b"></script>
+<script src="/js/bareblocks-console.js?v=2"></script>
