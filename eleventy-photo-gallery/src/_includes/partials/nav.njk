@@ -5,6 +5,14 @@
 {% endif %}
 <header class="{{ navClass }}" data-site-nav>
     <nav class="nav-main">
+        {% if page.url == '/tools/' %}
+            <span class="bb-brand">
+                <svg viewBox="0 0 28 24" width="28" height="24" fill="currentColor" aria-hidden="true">
+                    <path d="M0 1h8v6H0zm10 0h8v6h-8zM0 9h8v6H0zm10 0h8v6h-8zm10 0h8v6h-8zM0 17h8v6H0zm10 0h8v6h-8z"/>
+                </svg>
+                BareBlocks
+            </span>
+        {% endif %}
         <ul class="nav-list">
             {% for link in navigation %}
                 {% if link.key == "Home" %}

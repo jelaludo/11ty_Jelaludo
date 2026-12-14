@@ -12,23 +12,29 @@ alt: BareBlocks image tools
 cardType: summary
 ---
 
+{% macro dropzone(id, title, description, hint) %}
+    <button class="drop" id="{{ id }}">
+        <span class="plot" aria-hidden="true"><canvas width="1200" height="800"></canvas></span>
+        <span class="command">
+            <strong>{{ title }}</strong>
+            <span>{{ description }}</span>
+            <span class="primary">Open images</span>
+            <small>{{ hint }}</small>
+        </span>
+    </button>
+{% endmacro %}
+
 <main id="main" class="bb-app">
     <div class="bb-shell">
         <nav class="bb-tabs" aria-label="Image tools">
-            <a href="#metadata" aria-current="page">Metadata</a>
-            <a href="#collage">Collage</a>
+            <a href="#metadata" aria-current="page"><span>01</span>Metadata</a>
+            <a href="#collage"><span>02</span>Collage</a>
             <small>Files stay on this device</small>
         </nav>
 
         <section id="metadata-tab" aria-label="Metadata">
             <input type="file" id="fileInput" accept="image/*,.heic,.tif,.tiff" multiple hidden>
-            <button class="drop" id="uploadZone">
-                <span class="drop-icon" aria-hidden="true"></span>
-                <strong>Inspect image metadata</strong>
-                <span>Drop images here to read camera settings, AI prompts and workflows.</span>
-                <span class="primary">Choose images</span>
-                <small>Select several to compare or export a batch</small>
-            </button>
+            {{ dropzone("uploadZone", "Inspect metadata", "Drop images here to read camera settings, AI prompts and workflows.", "Open multiple files to compare") }}
             <div class="notice" id="meta-status" role="status"></div>
             <div id="batch" hidden>
                 <div class="actions">
@@ -48,13 +54,7 @@ cardType: summary
         <section id="collage-tab" hidden aria-label="Collage">
             <input type="file" id="merger-file-input" accept="image/*" multiple hidden>
             <input type="file" id="replace-input" accept="image/*" hidden>
-            <button class="drop" id="merger-dropzone">
-                <span class="drop-icon stack" aria-hidden="true"></span>
-                <strong>Make a collage</strong>
-                <span>Drop images here to arrange, crop and export a layout.</span>
-                <span class="primary">Choose images</span>
-                <small>JPEG, PNG, WebP and other browser-supported images</small>
-            </button>
+            {{ dropzone("merger-dropzone", "Build a collage", "Drop images here to arrange, crop and export a single composition.", "PNG / JPEG / WebP export") }}
             <div class="notice" id="merger-status" role="status"></div>
             <div id="history-bar" class="actions" hidden>
                 <button id="merger-add-btn">+ Add images</button>
@@ -115,9 +115,15 @@ cardType: summary
                 </form>
             </dialog>
         </section>
+        <div class="bb-status">
+            <span id="bb-count"></span>
+            <span class="shortcuts"><kbd>O</kbd> Open <kbd>Ctrl / ⌘ + V</kbd> Paste image</span>
+            <time id="bb-time" aria-label="Local time"></time>
+        </div>
     </div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 <script src="/js/bareblocks-metadata.js?v=20261214"></script>
 <script src="/js/bareblocks-merger.js?v=20261214"></script>
+<script src="/js/bareblocks-console.js?v=1"></script>
